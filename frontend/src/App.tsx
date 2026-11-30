@@ -310,6 +310,7 @@ export default function App() {
         {tab === 'analytics' && selectedProject && (
           <AnalyticsSplitView
             projectId={selectedProject.id}
+            projectName={selectedProject.name}
             onRefreshProject={() => {
               loadProjectDetails(selectedProject.id);
               loadProjects();

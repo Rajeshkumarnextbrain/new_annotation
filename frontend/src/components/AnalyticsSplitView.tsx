@@ -12,10 +12,15 @@ import { api } from '../api/client';
 
 interface Props {
   projectId: number;
+  projectName?: string;
   onRefreshProject: () => void;
 }
 
-export const AnalyticsSplitView: React.FC<Props> = ({ projectId, onRefreshProject }) => {
+export const AnalyticsSplitView: React.FC<Props> = ({
+  projectId,
+  projectName = 'project',
+  onRefreshProject,
+}) => {
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(false);
   const [splitting, setSplitting] = useState(false);
@@ -179,12 +184,12 @@ export const AnalyticsSplitView: React.FC<Props> = ({ projectId, onRefreshProjec
           Preview:{' '}
           <strong className="text-[#13241F]">
             {renameMode === 'prefix'
-              ? `${renameValue || 'prefix_'}frame_000000.jpg`
+              ? `${renameValue || 'prefix_'}s1_frame_000000.jpg`
               : renameMode === 'suffix'
-              ? `frame_000000${renameValue || '_suffix'}.jpg`
+              ? `s1_frame_000000${renameValue || '_suffix'}.jpg`
               : renameMode === 'full'
               ? `${renameValue || 'frame'}_000001.jpg`
-              : '1_frame_000000.jpg'}
+              : `${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_YYYYMMDD_HHMMSS_s1_f1_frame_000000.jpg`}
           </strong>
         </span>
       </div>

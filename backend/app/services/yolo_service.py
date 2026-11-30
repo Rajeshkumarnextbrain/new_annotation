@@ -3,6 +3,7 @@ import random
 import shutil
 import zipfile
 from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Any, Tuple
 import yaml
@@ -215,6 +216,8 @@ def export_yolo_zip(
     data_yaml_str = "\n".join(yaml_lines) + "\n"
 
     clean_val = "".join(c if c.isalnum() or c in "-_" else "_" for c in (rename_value or "").strip())
+    safe_proj = "".join(c if c.isalnum() or c in "-_" else "_" for c in (project_name or "proj").strip()) or "proj"
+    export_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -232,14 +235,14 @@ def export_yolo_zip(
             orig_stem = src.stem
             suf = src.suffix
             if rename_mode == "prefix" and clean_val:
-                base_name = f"{clean_val}{orig_stem}{suf}"
+                base_name = f"{clean_val}s{f['sequence_id']}_{orig_stem}{suf}"
             elif rename_mode == "suffix" and clean_val:
-                base_name = f"{orig_stem}{clean_val}{suf}"
+                base_name = f"s{f['sequence_id']}_{orig_stem}{clean_val}{suf}"
             elif rename_mode == "full":
                 prefix_base = clean_val or "frame"
                 base_name = f"{prefix_base}_{export_counter:06d}{suf}"
             else:
-                base_name = f"{f['sequence_id']}_{src.name}"
+                base_name = f"{safe_proj}_{export_stamp}_s{f['sequence_id']}_f{f['id']}_{src.name}"
 
             export_counter += 1
 
