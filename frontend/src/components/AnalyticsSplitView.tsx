@@ -6,9 +6,11 @@ import {
   Download,
   FolderInput,
   History,
+  Loader2,
   PieChart,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Split,
   Trash2,
 } from 'lucide-react';
@@ -23,17 +25,21 @@ interface Props {
   onRefreshProject: () => void;
 }
 
+type SubTab = 'versions' | 'analytics' | 'import';
+
 export const AnalyticsSplitView: React.FC<Props> = ({
   projectId,
   projectName = 'project',
   username = '',
   onRefreshProject,
 }) => {
+  const [subTab, setSubTab] = useState<SubTab>('versions');
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [importingYolo, setImportingYolo] = useState(false);
 
+  // Split state
   const [trainRatio, setTrainRatio] = useState(70);
   const [valRatio, setValRatio] = useState(20);
   const [testRatio, setTestRatio] = useState(10);
@@ -43,8 +49,10 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   const [includeUnannotated, setIncludeUnannotated] = useState(false);
   const [preserveSplits, setPreserveSplits] = useState(false);
   const [preserveVersionId, setPreserveVersionId] = useState<number | ''>('');
+  const [showAdvancedSplit, setShowAdvancedSplit] = useState(false);
   const [splitMsg, setSplitMsg] = useState('');
 
+  // Versioning & export state
   const [versionsData, setVersionsData] = useState<VersionsListResponse | null>(null);
   const [versionName, setVersionName] = useState('');
   const [versionDesc, setVersionDesc] = useState('');
@@ -52,9 +60,14 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   const [versionMsg, setVersionMsg] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<DatasetVersion | null>(null);
   const [expandedVersions, setExpandedVersions] = useState<Record<number, boolean>>({});
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
+  // Export file naming
   const [renameMode, setRenameMode] = useState<'none' | 'prefix' | 'suffix' | 'full'>('none');
   const [renameValue, setRenameValue] = useState('');
+  const [showNaming, setShowNaming] = useState(false);
+
+  // Analytics state
   const [hideEmptyClasses, setHideEmptyClasses] = useState(false);
   const [hoveredClass, setHoveredClass] = useState<{
     name: string;
@@ -62,6 +75,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
     color: string;
   } | null>(null);
 
+  // Import state
   const [imagesDir, setImagesDir] = useState('');
   const [labelsDir, setLabelsDir] = useState('');
   const [classesFile, setClassesFile] = useState('');
@@ -105,9 +119,9 @@ export const AnalyticsSplitView: React.FC<Props> = ({
           ? ` (${res.preserved_frames} preserved, ${res.newly_split_frames ?? 0} newly split)`
           : '';
       setSplitMsg(
-        `Split ${res.total_frames} frames${preservedNote} → Train: ${res.splits.train || 0}, Val: ${
+        `Split ${res.total_frames} frames${preservedNote} → T: ${res.splits.train || 0}, V: ${
           res.splits.val || 0
-        }, Test: ${res.splits.test || 0}`
+        }, Te: ${res.splits.test || 0}`
       );
       loadAnalytics();
     } catch (err: any) {
@@ -130,7 +144,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
       });
       setVersionName('');
       setVersionDesc('');
-      setVersionMsg(`Saved snapshot ${created.version_name} (${created.frame_count} frames, ${created.box_count} boxes)`);
+      setVersionMsg(`Saved ${created.version_name} (${created.frame_count} frames, ${created.box_count} boxes)`);
       loadAnalytics();
       onRefreshProject();
     } catch (err: any) {
@@ -154,6 +168,34 @@ export const AnalyticsSplitView: React.FC<Props> = ({
     }
   };
 
+  const handleDownloadZip = async (key: string, url: string, fallbackName: string) => {
+    if (downloadingKey) return;
+    setDownloadingKey(key);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(text || `Download failed (${res.status})`);
+      }
+      const disp = res.headers.get('Content-Disposition') || '';
+      const match = disp.match(/filename="([^"]+)"/);
+      const filename = match ? match[1] : fallbackName;
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    } catch (err: any) {
+      setVersionMsg(`Error: ${err.message}`);
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
   const handleYoloImport = async (e: React.FormEvent) => {
     e.preventDefault();
     setImportMsg('');
@@ -165,11 +207,10 @@ export const AnalyticsSplitView: React.FC<Props> = ({
         classes_file: classesFile.trim() || undefined,
       });
       setImportMsg(
-        `Imported ${res.imported_frames} frames and ${res.imported_annotations} YOLO annotations.`
+        `Imported ${res.imported_frames} frames & ${res.imported_annotations} boxes!`
       );
       setImagesDir('');
       setLabelsDir('');
-      setClassesFile('');
       loadAnalytics();
       onRefreshProject();
     } catch (err: any) {
@@ -188,418 +229,177 @@ export const AnalyticsSplitView: React.FC<Props> = ({
     ...(analytics?.heatmap.flat() || [1])
   );
 
+  const safeUserPrefix = username.trim()
+    ? `${username.trim().replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '')}_`
+    : '';
+  const namingPreview =
+    renameMode === 'prefix'
+      ? `${renameValue || 'prefix_'}s1_frame_000000.jpg`
+      : renameMode === 'suffix'
+      ? `s1_frame_000000${renameValue || '_suffix'}.jpg`
+      : renameMode === 'full'
+      ? `${renameValue || 'frame'}_000001.jpg`
+      : `${safeUserPrefix}${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_YYYYMMDD_HHMMSS_s1_f1_frame_000000.jpg`;
+
   return (
-    <div className="max-w-6xl w-full mx-auto p-6 space-y-5">
-      <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-bold text-[#13241F] flex items-center gap-2">
-          <BarChart3 className="w-4 h-4 text-[#E8553D]" />
-          Dataset Splitting, Analytics & YOLO Export
-        </h2>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={loadAnalytics}
-            className="border border-[#76817B] text-[#13241F] hover:bg-[#13241F] hover:text-white px-3 py-1.5 font-mono-label text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          <a
-            href={api.exportYoloUrl(projectId, renameMode, renameValue, includeUnannotated, username)}
-            className="bg-[#E8553D] hover:bg-[#C83E28] text-white font-mono-label px-4 py-1.5 text-xs flex items-center gap-1.5 transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export YOLO (.zip)
-          </a>
-        </div>
-      </div>
-
-      {/* Export File Rename Options */}
-      <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="font-mono-label font-bold text-[#13241F] uppercase">
-            Export File Naming:
-          </span>
-          <select
-            value={renameMode}
-            onChange={(e) => setRenameMode(e.target.value as 'none' | 'prefix' | 'suffix' | 'full')}
-            className="bg-white border border-[#C4CCC7] px-2.5 py-1.5 font-mono-label text-[#13241F]"
-          >
-            <option value="none">Keep Original Names</option>
-            <option value="prefix">Add Prefix</option>
-            <option value="suffix">Add Suffix</option>
-            <option value="full">Full Rename (Sequential)</option>
-          </select>
-          {renameMode !== 'none' && (
-            <input
-              type="text"
-              placeholder={
-                renameMode === 'prefix'
-                  ? 'e.g. cam1_'
-                  : renameMode === 'suffix'
-                  ? 'e.g. _v1'
-                  : 'e.g. corridor'
-              }
-              value={renameValue}
-              onChange={(e) => setRenameValue(e.target.value)}
-              className="w-48 bg-white border border-[#C4CCC7] px-2.5 py-1.5 font-mono-label text-[#13241F]"
-            />
-          )}
-        </div>
-        <span className="font-mono-label text-[11px] text-[#76817B]">
-          Preview:{' '}
-          <strong className="text-[#13241F]">
-            {renameMode === 'prefix'
-              ? `${renameValue || 'prefix_'}s1_frame_000000.jpg`
-              : renameMode === 'suffix'
-              ? `s1_frame_000000${renameValue || '_suffix'}.jpg`
-              : renameMode === 'full'
-              ? `${renameValue || 'frame'}_000001.jpg`
-              : `${
-                  username.trim()
-                    ? `${username.trim().replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '')}_`
-                    : ''
-                }${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_YYYYMMDD_HHMMSS_s1_f1_frame_000000.jpg`}
-          </strong>
-        </span>
-      </div>
-
-      {/* Dataset Versions & Incremental Export */}
-      <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl p-5 space-y-4">
+    <div className="max-w-5xl w-full mx-auto p-6 space-y-4">
+      {/* Compact Header + Stats Strip */}
+      <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl px-5 py-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-[#0B7A6F]" />
-            <h3 className="font-bold text-sm text-[#13241F]">
-              Dataset Versions &amp; Incremental Export
-            </h3>
+          <div className="flex items-center gap-4 flex-wrap">
+            <h2 className="text-base font-bold text-[#13241F] flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-[#E8553D]" />
+              Dataset &amp; Export
+            </h2>
+            {analytics && (
+              <div className="flex flex-wrap items-center gap-2 font-mono-label text-[11px] tabular-nums">
+                <span className="px-2 py-0.5 bg-white border border-[#C4CCC7] text-[#13241F]">
+                  {analytics.annotated_frames}/{analytics.total_frames} Annotated
+                </span>
+                <span className="px-2 py-0.5 bg-white border border-[#C4CCC7] text-[#13241F]">
+                  {analytics.total_annotations} Boxes
+                </span>
+                <span className="px-2 py-0.5 bg-white border border-[#C4CCC7] text-[#76817B]">
+                  T:{analytics.split_distribution.train || 0} · V:{analytics.split_distribution.val || 0} · Te:{analytics.split_distribution.test || 0}
+                </span>
+              </div>
+            )}
           </div>
-          {versionsData && (
-            <div className="font-mono-label text-[11px] flex flex-wrap items-center gap-2">
-              {versionsData.versions.length === 0 ? (
-                <span className="text-[#76817B]">
-                  No snapshots saved yet ({versionsData.workspace_frames} annotated frames ready)
-                </span>
-              ) : versionsData.workspace_diff.added_frames === 0 &&
-                versionsData.workspace_diff.modified_frames === 0 &&
-                versionsData.workspace_diff.removed_frames === 0 ? (
-                <span className="px-2 py-0.5 bg-[#0B7A6F]/15 text-[#0B7A6F] border border-[#0B7A6F]/30">
-                  Workspace matches {versionsData.versions[0].version_name}
-                </span>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={loadAnalytics}
+              className="border border-[#76817B] text-[#13241F] hover:bg-[#13241F] hover:text-white px-3 py-1.5 font-mono-label text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            <button
+              type="button"
+              disabled={downloadingKey !== null}
+              onClick={() =>
+                handleDownloadZip(
+                  'workspace',
+                  api.exportYoloUrl(projectId, renameMode, renameValue, includeUnannotated, username),
+                  `${projectName}_yolo.zip`
+                )
+              }
+              className="bg-[#E8553D] hover:bg-[#C83E28] disabled:opacity-60 text-white font-mono-label px-4 py-1.5 text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              {downloadingKey === 'workspace' ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Preparing ZIP...
+                </>
               ) : (
-                <span className="px-2 py-0.5 bg-[#E8553D]/15 text-[#E8553D] border border-[#E8553D]/30">
-                  Unsaved vs {versionsData.versions[0].version_name}: +{versionsData.workspace_diff.added_frames}f, ~{versionsData.workspace_diff.modified_frames}mod, +{versionsData.workspace_diff.added_boxes}b
-                </span>
+                <>
+                  <Download className="w-3.5 h-3.5" />
+                  Export Live (.zip)
+                </>
               )}
-            </div>
-          )}
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleCreateVersion} className="flex flex-wrap items-center gap-2 text-xs">
-          <input
-            type="text"
-            placeholder="Version (auto: v1, v2...)"
-            value={versionName}
-            onChange={(e) => setVersionName(e.target.value)}
-            className="w-52 bg-white border border-[#C4CCC7] px-3 py-1.5 text-[#13241F] font-mono-label"
-          />
-          <input
-            type="text"
-            placeholder="Notes (e.g., Added night camera clips)"
-            value={versionDesc}
-            onChange={(e) => setVersionDesc(e.target.value)}
-            className="flex-1 min-w-[200px] bg-white border border-[#C4CCC7] px-3 py-1.5 text-[#13241F]"
-          />
-          <button
-            type="submit"
-            disabled={creatingVersion}
-            className="bg-[#0B7A6F] hover:bg-[#13241F] disabled:opacity-50 text-white font-mono-label px-4 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {creatingVersion ? 'Saving...' : 'Save Snapshot'}
-          </button>
-        </form>
-
-        {versionMsg && (
-          <p className={`font-mono-label text-xs ${versionMsg.startsWith('Error') ? 'text-[#E8553D]' : 'text-[#0B7A6F]'}`}>
-            {versionMsg}
-          </p>
-        )}
-
-        {versionsData && versionsData.versions.length > 0 && (
-          <div className="space-y-2">
-            {versionsData.versions.map((v) => {
-              const diff = v.diff_vs_prev;
-              const deltaCount = diff ? diff.added_frames + diff.modified_frames : v.frame_count;
-              const isExpanded = !!expandedVersions[v.id];
-              const classDist = (v.class_split_distribution || []).filter((c) => c.total > 0);
-              return (
-                <div
-                  key={v.id}
-                  className="bg-white border border-[#C4CCC7] rounded-lg p-3 space-y-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono-label text-xs font-bold px-2 py-0.5 bg-[#13241F] text-white">
-                          {v.version_name}
-                        </span>
-                        <span className="font-mono-label text-xs text-[#13241F] tabular-nums">
-                          {v.frame_count} frames &bull; {v.box_count} boxes
-                        </span>
-                        <span className="font-mono-label text-[11px] text-[#76817B] tabular-nums">
-                          (T:{v.split_counts.train || 0} / V:{v.split_counts.val || 0} / Te:{v.split_counts.test || 0})
-                        </span>
-                        {diff && (
-                          <span className="font-mono-label text-[11px] text-[#0B7A6F] bg-[#0B7A6F]/10 px-1.5 py-0.5">
-                            +{diff.added_frames}f / ~{diff.modified_frames}m / +{diff.added_boxes}b
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#76817B]">
-                        <span>{v.created_at}</span>
-                        {v.created_by && (
-                          <span className="font-mono-label text-[#13241F] bg-[#EEF2EF] px-1.5 py-0.5 border border-[#C4CCC7]">
-                            by {v.created_by}
-                          </span>
-                        )}
-                        {v.description && <span>&bull; {v.description}</span>}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedVersions((prev) => ({ ...prev, [v.id]: !prev[v.id] }))
-                        }
-                        className="border border-[#C4CCC7] bg-[#EEF2EF] hover:bg-[#D8DFDB] text-[#13241F] font-mono-label px-2.5 py-1.5 text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
-                        title="Show class distribution across Train / Val / Test"
-                      >
-                        Classes ({classDist.length})
-                        {isExpanded ? (
-                          <ChevronUp className="w-3 h-3" />
-                        ) : (
-                          <ChevronDown className="w-3 h-3" />
-                        )}
-                      </button>
-                      <a
-                        href={api.exportVersionYoloUrl(projectId, v.id, false, renameMode, renameValue, username)}
-                        download
-                        className="bg-[#13241F] hover:bg-[#0B7A6F] text-white font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors"
-                        title="Export all frames & labels in this version"
-                      >
-                        <Download className="w-3 h-3" />
-                        Full (.zip)
-                      </a>
-                      <a
-                        href={
-                          deltaCount > 0
-                            ? api.exportVersionYoloUrl(projectId, v.id, true, renameMode, renameValue, username)
-                            : undefined
-                        }
-                        download
-                        aria-disabled={deltaCount === 0}
-                        onClick={(e) => {
-                          if (deltaCount === 0) e.preventDefault();
-                        }}
-                        className={`font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors border ${
-                          deltaCount > 0
-                            ? 'bg-[#E8553D] hover:bg-[#d1432c] text-white border-[#E8553D]'
-                            : 'bg-[#EEF2EF] text-[#76817B] border-[#C4CCC7] cursor-not-allowed opacity-60'
-                        }`}
-                        title="Export only newly added or modified frames since the previous version"
-                      >
-                        <Download className="w-3 h-3" />
-                        Delta Only ({deltaCount}f)
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(v)}
-                        className="p-1.5 text-[#76817B] hover:text-[#E8553D] border border-[#C4CCC7] bg-white cursor-pointer"
-                        title={`Delete ${v.version_name}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {isExpanded && (
-                    <div className="border-t border-[#E2E7E4] pt-2.5 overflow-x-auto">
-                      {classDist.length === 0 ? (
-                        <p className="font-mono-label text-[11px] text-[#76817B]">
-                          No bounding boxes in this snapshot.
-                        </p>
-                      ) : (
-                        <table className="w-full text-left font-mono-label text-[11px] border-collapse">
-                          <thead>
-                            <tr className="text-[#76817B] border-b border-[#E2E7E4]">
-                              <th className="py-1 pr-3 font-semibold">CLASS</th>
-                              <th className="py-1 px-2 text-right font-semibold">TRAIN</th>
-                              <th className="py-1 px-2 text-right font-semibold">VAL</th>
-                              <th className="py-1 px-2 text-right font-semibold">TEST</th>
-                              <th className="py-1 pl-2 text-right font-semibold">TOTAL</th>
-                              <th className="py-1 pl-4 w-36 font-semibold">SPLIT RATIO</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#EEF2EF]">
-                            {classDist.map((c) => {
-                              const trPct = c.total ? (c.train / c.total) * 100 : 0;
-                              const vaPct = c.total ? (c.val / c.total) * 100 : 0;
-                              const tePct = c.total ? (c.test / c.total) * 100 : 0;
-                              return (
-                                <tr key={c.class_id} className="text-[#13241F]">
-                                  <td className="py-1.5 pr-3 flex items-center gap-2">
-                                    <span
-                                      className="w-2.5 h-2.5 inline-block shrink-0"
-                                      style={{ backgroundColor: c.color }}
-                                    />
-                                    <span className="font-sans font-medium">{c.name}</span>
-                                  </td>
-                                  <td className="py-1.5 px-2 text-right tabular-nums text-[#0B7A6F]">
-                                    {c.train}
-                                  </td>
-                                  <td className="py-1.5 px-2 text-right tabular-nums text-amber-700">
-                                    {c.val}
-                                  </td>
-                                  <td className="py-1.5 px-2 text-right tabular-nums text-[#E8553D]">
-                                    {c.test}
-                                  </td>
-                                  <td className="py-1.5 pl-2 text-right tabular-nums font-bold">
-                                    {c.total}
-                                  </td>
-                                  <td className="py-1.5 pl-4">
-                                    <div className="h-2 w-full bg-[#EEF2EF] flex overflow-hidden">
-                                      {trPct > 0 && (
-                                        <div
-                                          style={{ width: `${trPct}%` }}
-                                          className="bg-[#0B7A6F]"
-                                          title={`Train: ${trPct.toFixed(1)}%`}
-                                        />
-                                      )}
-                                      {vaPct > 0 && (
-                                        <div
-                                          style={{ width: `${vaPct}%` }}
-                                          className="bg-amber-500"
-                                          title={`Val: ${vaPct.toFixed(1)}%`}
-                                        />
-                                      )}
-                                      {tePct > 0 && (
-                                        <div
-                                          style={{ width: `${tePct}%` }}
-                                          className="bg-[#E8553D]"
-                                          title={`Test: ${tePct.toFixed(1)}%`}
-                                        />
-                                      )}
-                                    </div>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {/* Clean 3-Tab Switcher */}
+        <div className="flex items-center gap-1 border-t border-[#C4CCC7] pt-3">
+          {(
+            [
+              { id: 'versions', label: '1. Split & Versions', icon: History },
+              { id: 'analytics', label: '2. Analytics', icon: PieChart },
+              { id: 'import', label: '3. Import YOLO', icon: FolderInput },
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            const active = subTab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setSubTab(t.id)}
+                className={`px-3.5 py-1.5 font-mono-label text-xs flex items-center gap-1.5 cursor-pointer transition-colors border ${
+                  active
+                    ? 'bg-[#13241F] text-white border-[#13241F]'
+                    : 'bg-white text-[#13241F] border-[#C4CCC7] hover:bg-[#D8DFDB]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Summary Cards */}
-      {analytics && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {[
-            { label: 'TOTAL FRAMES', val: analytics.total_frames, color: 'text-[#13241F]' },
-            { label: 'ANNOTATED', val: analytics.annotated_frames, color: 'text-[#0B7A6F]' },
-            { label: 'UNANNOTATED', val: analytics.unannotated_frames, color: 'text-[#E8553D]' },
-            { label: 'TOTAL BOXES', val: analytics.total_annotations, color: 'text-[#13241F]' },
-          ].map((card) => (
-            <div key={card.label} className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl p-4">
-              <p className="font-mono-label text-[11px] text-[#76817B]">{card.label}</p>
-              <p className={`text-2xl font-bold mt-1 tabular-nums ${card.color}`}>{card.val}</p>
+      {/* TAB 1: SPLIT & VERSIONS (Main Simple Workflow) */}
+      {subTab === 'versions' && (
+        <div className="space-y-4">
+          {/* Step 1: Split Dataset */}
+          <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold text-sm text-[#13241F] flex items-center gap-2">
+                <Split className="w-4 h-4 text-[#0B7A6F]" />
+                Step 1: Train / Val / Test Split
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedSplit((v) => !v)}
+                className="font-mono-label text-[11px] text-[#76817B] hover:text-[#13241F] flex items-center gap-1 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                {showAdvancedSplit ? 'Hide options' : 'More options'}
+              </button>
             </div>
-          ))}
-        </div>
-      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Train / Val / Test Splitter */}
-        <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl p-5 space-y-4">
-          <h3 className="font-bold text-sm text-[#13241F] flex items-center gap-2">
-            <Split className="w-4 h-4 text-[#0B7A6F]" />
-            Train / Val / Test Splitter
-          </h3>
-          <div className="grid grid-cols-3 gap-3 font-mono-label text-xs">
-            <div>
-              <label className="text-[#76817B] block mb-1">TRAIN (%)</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={trainRatio}
-                onChange={(e) => setTrainRatio(Number(e.target.value))}
-                className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="text-[#76817B] block mb-1">VAL (%)</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={valRatio}
-                onChange={(e) => setValRatio(Number(e.target.value))}
-                className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="text-[#76817B] block mb-1">TEST (%)</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={testRatio}
-                onChange={(e) => setTestRatio(Number(e.target.value))}
-                className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] tabular-nums"
-              />
-            </div>
-          </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="w-24 font-mono-label text-xs">
+                <label className="text-[#76817B] block mb-1">TRAIN %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={trainRatio}
+                  onChange={(e) => setTrainRatio(Number(e.target.value))}
+                  className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] tabular-nums"
+                />
+              </div>
+              <div className="w-24 font-mono-label text-xs">
+                <label className="text-[#76817B] block mb-1">VAL %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={valRatio}
+                  onChange={(e) => setValRatio(Number(e.target.value))}
+                  className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] tabular-nums"
+                />
+              </div>
+              <div className="w-24 font-mono-label text-xs">
+                <label className="text-[#76817B] block mb-1">TEST %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={testRatio}
+                  onChange={(e) => setTestRatio(Number(e.target.value))}
+                  className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] tabular-nums"
+                />
+              </div>
 
-          <div className="flex flex-wrap gap-4 text-xs text-[#13241F]">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={perVideoSequential}
-                onChange={(e) => setPerVideoSequential(e.target.checked)}
-                className="accent-[#0B7A6F]"
-              />
-              Per-Video Sequential (Train → Val → Test, non-random)
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includeUnannotated}
-                onChange={(e) => setIncludeUnannotated(e.target.checked)}
-                className="accent-[#E8553D]"
-              />
-              Include unannotated frames (0 boxes)
-            </label>
-            <div className="flex flex-wrap items-center gap-2 w-full">
-              <label className="flex items-center gap-2 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-[#13241F] cursor-pointer py-1.5">
                 <input
                   type="checkbox"
                   checked={preserveSplits}
                   onChange={(e) => setPreserveSplits(e.target.checked)}
                   className="accent-[#0B7A6F]"
                 />
-                Preserve previous splits (only split new frames)
+                Keep previous version splits
               </label>
+
               {preserveSplits && versionsData && versionsData.versions.length > 0 && (
                 <select
                   value={preserveVersionId}
                   onChange={(e) => setPreserveVersionId(e.target.value ? Number(e.target.value) : '')}
-                  className="bg-white border border-[#C4CCC7] px-2 py-1 text-xs font-mono-label text-[#13241F]"
+                  className="bg-white border border-[#C4CCC7] px-2 py-1.5 text-xs font-mono-label text-[#13241F]"
                 >
                   <option value="">Latest ({versionsData.versions[0].version_name})</option>
                   {versionsData.versions.map((v) => (
@@ -609,94 +409,389 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                   ))}
                 </select>
               )}
+
+              <button
+                onClick={handleSplit}
+                disabled={splitting}
+                className="ml-auto bg-[#13241F] hover:bg-[#0B7A6F] disabled:opacity-50 text-white font-mono-label px-4 py-1.5 text-xs cursor-pointer transition-colors"
+              >
+                {splitting ? 'Splitting...' : 'Apply Split'}
+              </button>
             </div>
-            {!perVideoSequential && (
-              <>
+
+            {showAdvancedSplit && (
+              <div className="pt-2 border-t border-[#C4CCC7] flex flex-wrap gap-4 text-xs text-[#13241F]">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={stratified}
-                    onChange={(e) => setStratified(e.target.checked)}
+                    checked={perVideoSequential}
+                    onChange={(e) => setPerVideoSequential(e.target.checked)}
                     className="accent-[#0B7A6F]"
                   />
-                  Class-Stratified
+                  Per-Video Sequential (non-random)
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={videoAware}
-                    onChange={(e) => setVideoAware(e.target.checked)}
-                    className="accent-[#0B7A6F]"
+                    checked={includeUnannotated}
+                    onChange={(e) => setIncludeUnannotated(e.target.checked)}
+                    className="accent-[#E8553D]"
                   />
-                  Group by Video
+                  Include unannotated frames (0 boxes)
                 </label>
-              </>
+                {!perVideoSequential && (
+                  <>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={stratified}
+                        onChange={(e) => setStratified(e.target.checked)}
+                        className="accent-[#0B7A6F]"
+                      />
+                      Class-Stratified
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={videoAware}
+                        onChange={(e) => setVideoAware(e.target.checked)}
+                        className="accent-[#0B7A6F]"
+                      />
+                      Group by Video
+                    </label>
+                  </>
+                )}
+              </div>
             )}
+
+            {splitMsg && <p className="font-mono-label text-xs text-[#0B7A6F]">{splitMsg}</p>}
           </div>
 
-          <div className="flex items-center justify-between gap-3">
-            <button
-              onClick={handleSplit}
-              disabled={splitting}
-              className="bg-[#13241F] hover:bg-[#0B7A6F] disabled:opacity-50 text-white font-mono-label px-4 py-2 text-xs cursor-pointer transition-colors"
-            >
-              {splitting ? 'Splitting...' : 'Apply Dataset Split'}
-            </button>
-            {analytics && (
-              <div className="flex gap-3 font-mono-label text-xs text-[#76817B] tabular-nums">
-                <span>T: {analytics.split_distribution.train || 0}</span>
-                <span>V: {analytics.split_distribution.val || 0}</span>
-                <span>Te: {analytics.split_distribution.test || 0}</span>
+          {/* Step 2: Save Snapshot & Download Versions */}
+          <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-[#0B7A6F]" />
+                <h3 className="font-bold text-sm text-[#13241F]">
+                  Step 2: Save Version &amp; Download
+                </h3>
+                {versionsData && (
+                  <span className="font-mono-label text-[11px]">
+                    {versionsData.versions.length === 0 ? (
+                      <span className="text-[#76817B]">
+                        ({versionsData.workspace_frames} annotated frames ready)
+                      </span>
+                    ) : versionsData.workspace_diff.added_frames === 0 &&
+                      versionsData.workspace_diff.modified_frames === 0 &&
+                      versionsData.workspace_diff.removed_frames === 0 ? (
+                      <span className="px-2 py-0.5 bg-[#0B7A6F]/15 text-[#0B7A6F] border border-[#0B7A6F]/30">
+                        Up to date with {versionsData.versions[0].version_name}
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 bg-[#E8553D]/15 text-[#E8553D] border border-[#E8553D]/30">
+                        +{versionsData.workspace_diff.added_frames} new / ~{versionsData.workspace_diff.modified_frames} modified since {versionsData.versions[0].version_name}
+                      </span>
+                    )}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowNaming((v) => !v)}
+                className="font-mono-label text-[11px] text-[#76817B] hover:text-[#13241F] flex items-center gap-1 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                {showNaming ? 'Hide file naming' : 'File naming'}
+              </button>
+            </div>
+
+            {showNaming && (
+              <div className="bg-white border border-[#C4CCC7] rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono-label font-bold text-[#13241F]">NAMING:</span>
+                  <select
+                    value={renameMode}
+                    onChange={(e) => setRenameMode(e.target.value as 'none' | 'prefix' | 'suffix' | 'full')}
+                    className="bg-[#EEF2EF] border border-[#C4CCC7] px-2 py-1 font-mono-label text-[#13241F]"
+                  >
+                    <option value="none">Unique (User + Project + Time)</option>
+                    <option value="prefix">Add Prefix</option>
+                    <option value="suffix">Add Suffix</option>
+                    <option value="full">Full Rename (Sequential)</option>
+                  </select>
+                  {renameMode !== 'none' && (
+                    <input
+                      type="text"
+                      placeholder={
+                        renameMode === 'prefix'
+                          ? 'e.g. cam1_'
+                          : renameMode === 'suffix'
+                          ? 'e.g. _v1'
+                          : 'e.g. corridor'
+                      }
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      className="w-44 bg-white border border-[#C4CCC7] px-2 py-1 font-mono-label text-[#13241F]"
+                    />
+                  )}
+                </div>
+                <span className="font-mono-label text-[11px] text-[#76817B] truncate max-w-full">
+                  Preview: <strong className="text-[#13241F]">{namingPreview}</strong>
+                </span>
+              </div>
+            )}
+
+            <form onSubmit={handleCreateVersion} className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="text"
+                placeholder="Version (auto: v1, v2...)"
+                value={versionName}
+                onChange={(e) => setVersionName(e.target.value)}
+                className="w-48 bg-white border border-[#C4CCC7] px-3 py-1.5 text-[#13241F] font-mono-label"
+              />
+              <input
+                type="text"
+                placeholder="Notes (optional)"
+                value={versionDesc}
+                onChange={(e) => setVersionDesc(e.target.value)}
+                className="flex-1 min-w-[180px] bg-white border border-[#C4CCC7] px-3 py-1.5 text-[#13241F]"
+              />
+              <button
+                type="submit"
+                disabled={creatingVersion}
+                className="bg-[#0B7A6F] hover:bg-[#13241F] disabled:opacity-50 text-white font-mono-label px-4 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {creatingVersion ? 'Saving...' : 'Save Snapshot'}
+              </button>
+            </form>
+
+            {versionMsg && (
+              <p
+                className={`font-mono-label text-xs ${
+                  versionMsg.startsWith('Error') ? 'text-[#E8553D]' : 'text-[#0B7A6F]'
+                }`}
+              >
+                {versionMsg}
+              </p>
+            )}
+
+            {versionsData && versionsData.versions.length > 0 && (
+              <div className="space-y-2">
+                {versionsData.versions.map((v, idx) => {
+                  const diff = v.diff_vs_prev;
+                  const isInitialVersion = idx === versionsData.versions.length - 1;
+                  const deltaCount = diff ? diff.added_frames + diff.modified_frames : v.frame_count;
+                  const isExpanded = !!expandedVersions[v.id];
+                  const classDist = (v.class_split_distribution || []).filter((c) => c.total > 0);
+                  const fullKey = `v-${v.id}-full`;
+                  const deltaKey = `v-${v.id}-delta`;
+                  return (
+                    <div
+                      key={v.id}
+                      className="bg-white border border-[#C4CCC7] rounded-lg p-3 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono-label text-xs font-bold px-2 py-0.5 bg-[#13241F] text-white">
+                              {v.version_name}
+                            </span>
+                            <span className="font-mono-label text-xs text-[#13241F] tabular-nums">
+                              {v.frame_count} frames &bull; {v.box_count} boxes
+                            </span>
+                            <span className="font-mono-label text-[11px] text-[#76817B] tabular-nums">
+                              (T:{v.split_counts.train || 0} / V:{v.split_counts.val || 0} / Te:{v.split_counts.test || 0})
+                            </span>
+                            {!isInitialVersion && diff && (
+                              <span className="font-mono-label text-[11px] text-[#0B7A6F] bg-[#0B7A6F]/10 px-1.5 py-0.5">
+                                +{diff.added_frames} new / ~{diff.modified_frames} mod
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#76817B]">
+                            <span>{v.created_at}</span>
+                            {v.created_by && (
+                              <span className="font-mono-label text-[#13241F] bg-[#EEF2EF] px-1.5 py-0.5 border border-[#C4CCC7]">
+                                by {v.created_by}
+                              </span>
+                            )}
+                            {v.description && <span>&bull; {v.description}</span>}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedVersions((prev) => ({ ...prev, [v.id]: !prev[v.id] }))
+                            }
+                            className="border border-[#C4CCC7] bg-[#EEF2EF] hover:bg-[#D8DFDB] text-[#13241F] font-mono-label px-2.5 py-1.5 text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                            title="Show class distribution across Train / Val / Test"
+                          >
+                            Classes ({classDist.length})
+                            {isExpanded ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={downloadingKey !== null}
+                            onClick={() =>
+                              handleDownloadZip(
+                                fullKey,
+                                api.exportVersionYoloUrl(projectId, v.id, false, renameMode, renameValue, username),
+                                `${projectName}_${v.version_name}_yolo.zip`
+                              )
+                            }
+                            className="bg-[#13241F] hover:bg-[#0B7A6F] disabled:opacity-60 text-white font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors cursor-pointer"
+                            title={`Download all ${v.frame_count} frames saved in ${v.version_name}`}
+                          >
+                            {downloadingKey === fullKey ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                Preparing...
+                              </>
+                            ) : (
+                              <>
+                                <Download className="w-3 h-3" />
+                                {isInitialVersion ? `Download (${v.frame_count}f)` : `All (${v.frame_count}f)`}
+                              </>
+                            )}
+                          </button>
+                          {!isInitialVersion && (
+                            <button
+                              type="button"
+                              disabled={deltaCount === 0 || downloadingKey !== null}
+                              onClick={() =>
+                                handleDownloadZip(
+                                  deltaKey,
+                                  api.exportVersionYoloUrl(projectId, v.id, true, renameMode, renameValue, username),
+                                  `${projectName}_${v.version_name}_delta_yolo.zip`
+                                )
+                              }
+                              className={`font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors border ${
+                                deltaCount > 0
+                                  ? 'bg-[#E8553D] hover:bg-[#d1432c] text-white border-[#E8553D] cursor-pointer disabled:opacity-60'
+                                  : 'bg-[#EEF2EF] text-[#76817B] border-[#C4CCC7] cursor-not-allowed opacity-60'
+                              }`}
+                              title="Download only the new or modified frames added since the previous version"
+                            >
+                              {downloadingKey === deltaKey ? (
+                                <>
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                  Preparing...
+                                </>
+                              ) : (
+                                <>
+                                  <Download className="w-3 h-3" />
+                                  New Only (+{deltaCount}f)
+                                </>
+                              )}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(v)}
+                            className="p-1.5 text-[#76817B] hover:text-[#E8553D] border border-[#C4CCC7] bg-white cursor-pointer"
+                            title={`Delete ${v.version_name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="border-t border-[#E2E7E4] pt-2.5 overflow-x-auto">
+                          {classDist.length === 0 ? (
+                            <p className="font-mono-label text-[11px] text-[#76817B]">
+                              No bounding boxes in this snapshot.
+                            </p>
+                          ) : (
+                            <table className="w-full text-left font-mono-label text-[11px] border-collapse">
+                              <thead>
+                                <tr className="text-[#76817B] border-b border-[#E2E7E4]">
+                                  <th className="py-1 pr-3 font-semibold">CLASS</th>
+                                  <th className="py-1 px-2 text-right font-semibold">TRAIN</th>
+                                  <th className="py-1 px-2 text-right font-semibold">VAL</th>
+                                  <th className="py-1 px-2 text-right font-semibold">TEST</th>
+                                  <th className="py-1 pl-2 text-right font-semibold">TOTAL</th>
+                                  <th className="py-1 pl-4 w-36 font-semibold">SPLIT RATIO</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#EEF2EF]">
+                                {classDist.map((c) => {
+                                  const trPct = c.total ? (c.train / c.total) * 100 : 0;
+                                  const vaPct = c.total ? (c.val / c.total) * 100 : 0;
+                                  const tePct = c.total ? (c.test / c.total) * 100 : 0;
+                                  return (
+                                    <tr key={c.class_id} className="text-[#13241F]">
+                                      <td className="py-1.5 pr-3 flex items-center gap-2">
+                                        <span
+                                          className="w-2.5 h-2.5 inline-block shrink-0"
+                                          style={{ backgroundColor: c.color }}
+                                        />
+                                        <span className="font-sans font-medium">{c.name}</span>
+                                      </td>
+                                      <td className="py-1.5 px-2 text-right tabular-nums text-[#0B7A6F]">
+                                        {c.train}
+                                      </td>
+                                      <td className="py-1.5 px-2 text-right tabular-nums text-amber-700">
+                                        {c.val}
+                                      </td>
+                                      <td className="py-1.5 px-2 text-right tabular-nums text-[#E8553D]">
+                                        {c.test}
+                                      </td>
+                                      <td className="py-1.5 pl-2 text-right tabular-nums font-bold">
+                                        {c.total}
+                                      </td>
+                                      <td className="py-1.5 pl-4">
+                                        <div className="h-2 w-full bg-[#EEF2EF] flex overflow-hidden">
+                                          {trPct > 0 && (
+                                            <div
+                                              style={{ width: `${trPct}%` }}
+                                              className="bg-[#0B7A6F]"
+                                              title={`Train: ${trPct.toFixed(1)}%`}
+                                            />
+                                          )}
+                                          {vaPct > 0 && (
+                                            <div
+                                              style={{ width: `${vaPct}%` }}
+                                              className="bg-amber-500"
+                                              title={`Val: ${vaPct.toFixed(1)}%`}
+                                            />
+                                          )}
+                                          {tePct > 0 && (
+                                            <div
+                                              style={{ width: `${tePct}%` }}
+                                              className="bg-[#E8553D]"
+                                              title={`Test: ${tePct.toFixed(1)}%`}
+                                            />
+                                          )}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
-          {splitMsg && <p className="font-mono-label text-xs text-[#0B7A6F]">{splitMsg}</p>}
         </div>
+      )}
 
-        {/* Import Existing YOLO Folder */}
-        <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl p-5 space-y-3">
-          <h3 className="font-bold text-sm text-[#13241F] flex items-center gap-2">
-            <FolderInput className="w-4 h-4 text-[#E8553D]" />
-            Import Existing YOLO Dataset
-          </h3>
-          <form onSubmit={handleYoloImport} className="space-y-2.5 text-xs">
-            <input
-              type="text"
-              placeholder="Images directory path (e.g., /data/images/train)"
-              value={imagesDir}
-              onChange={(e) => setImagesDir(e.target.value)}
-              required
-              className="w-full bg-white border border-[#C4CCC7] px-3 py-2 text-[#13241F]"
-            />
-            <input
-              type="text"
-              placeholder="Labels directory path (e.g., /data/labels/train)"
-              value={labelsDir}
-              onChange={(e) => setLabelsDir(e.target.value)}
-              required
-              className="w-full bg-white border border-[#C4CCC7] px-3 py-2 text-[#13241F]"
-            />
-            <input
-              type="text"
-              placeholder="classes.txt or data.yaml path (optional)"
-              value={classesFile}
-              onChange={(e) => setClassesFile(e.target.value)}
-              className="w-full bg-white border border-[#C4CCC7] px-3 py-2 text-[#13241F]"
-            />
-            <button
-              type="submit"
-              disabled={importingYolo}
-              className="bg-[#0B7A6F] hover:bg-[#096158] disabled:opacity-50 text-white font-mono-label px-4 py-2 text-xs cursor-pointer transition-colors"
-            >
-              {importingYolo ? 'Importing...' : 'Import YOLO Folder'}
-            </button>
-          </form>
-          {importMsg && <p className="font-mono-label text-xs text-[#0B7A6F]">{importMsg}</p>}
-        </div>
-      </div>
-
-      {/* Analytics Charts */}
-      {analytics && (
+      {/* TAB 2: ANALYTICS */}
+      {subTab === 'analytics' && analytics && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Class Distribution Graph */}
           <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl p-5 space-y-3">
@@ -751,7 +846,6 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                       viewBox={`0 0 ${chartW} ${chartH}`}
                       className="block"
                     >
-                      {/* Horizontal Gridlines & Y-Axis Ticks */}
                       {ticks.map((t) => {
                         const y = padT + plotH * (1 - t);
                         const val = Math.round(maxClassCount * t);
@@ -779,7 +873,6 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                         );
                       })}
 
-                      {/* Bars */}
                       {chartItems.map((c, idx) => {
                         const h = maxClassCount > 0 ? (c.count / maxClassCount) * plotH : 0;
                         const x = padL + idx * barSlot + (barSlot - barW) / 2;
@@ -869,6 +962,49 @@ export const AnalyticsSplitView: React.FC<Props> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB 3: IMPORT YOLO */}
+      {subTab === 'import' && (
+        <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl p-5 space-y-3 max-w-xl">
+          <h3 className="font-bold text-sm text-[#13241F] flex items-center gap-2">
+            <FolderInput className="w-4 h-4 text-[#E8553D]" />
+            Import Existing YOLO Dataset
+          </h3>
+          <form onSubmit={handleYoloImport} className="space-y-2.5 text-xs">
+            <input
+              type="text"
+              placeholder="Images directory path (e.g., /data/images/train)"
+              value={imagesDir}
+              onChange={(e) => setImagesDir(e.target.value)}
+              required
+              className="w-full bg-white border border-[#C4CCC7] px-3 py-2 text-[#13241F]"
+            />
+            <input
+              type="text"
+              placeholder="Labels directory path (e.g., /data/labels/train)"
+              value={labelsDir}
+              onChange={(e) => setLabelsDir(e.target.value)}
+              required
+              className="w-full bg-white border border-[#C4CCC7] px-3 py-2 text-[#13241F]"
+            />
+            <input
+              type="text"
+              placeholder="classes.txt or data.yaml path (optional)"
+              value={classesFile}
+              onChange={(e) => setClassesFile(e.target.value)}
+              className="w-full bg-white border border-[#C4CCC7] px-3 py-2 text-[#13241F]"
+            />
+            <button
+              type="submit"
+              disabled={importingYolo}
+              className="bg-[#0B7A6F] hover:bg-[#096158] disabled:opacity-50 text-white font-mono-label px-4 py-2 text-xs cursor-pointer transition-colors"
+            >
+              {importingYolo ? 'Importing...' : 'Import YOLO Folder'}
+            </button>
+          </form>
+          {importMsg && <p className="font-mono-label text-xs text-[#0B7A6F]">{importMsg}</p>}
         </div>
       )}
 
