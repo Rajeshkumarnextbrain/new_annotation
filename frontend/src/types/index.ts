@@ -127,3 +127,30 @@ export interface ImageFilters {
   gamma: number;      // 1.0 default
   invert: boolean;
 }
+
+export interface VersionDiffSummary {
+  added_frames: number;
+  modified_frames: number;
+  removed_frames: number;
+  added_boxes: number;
+  removed_boxes: number;
+}
+
+export interface DatasetVersion {
+  id: number;
+  project_id: number;
+  version_name: string;
+  description: string;
+  frame_count: number;
+  box_count: number;
+  split_counts: Record<string, number>;
+  created_at: string;
+  diff_vs_prev?: VersionDiffSummary;
+}
+
+export interface VersionsListResponse {
+  versions: DatasetVersion[];
+  workspace_diff: VersionDiffSummary;
+  workspace_frames: number;
+  workspace_boxes: number;
+}

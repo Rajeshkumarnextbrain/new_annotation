@@ -2,11 +2,13 @@ import type {
   AnalyticsData,
   AnnotationBox,
   ClassItem,
+  DatasetVersion,
   ExtractionJob,
   FrameItem,
   MediaSequence,
   Project,
   TrackSummary,
+  VersionsListResponse,
   VideoItem,
 } from '../types';
 
@@ -207,10 +209,17 @@ export const api = {
       video_aware: boolean;
       per_video_sequential: boolean;
       include_unannotated?: boolean;
+      preserve_existing_splits?: boolean;
+      preserve_version_id?: number | null;
       seed?: number;
     }
   ) =>
-    request<{ splits: Record<string, number>; total_frames: number }>(
+    request<{
+      splits: Record<string, number>;
+      total_frames: number;
+      preserved_frames?: number;
+      newly_split_frames?: number;
+    }>(
       `/projects/${projectId}/split`,
       {
         method: 'POST',
@@ -218,6 +227,35 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+  listVersions: (projectId: number) =>
+    request<VersionsListResponse>(`/projects/${projectId}/versions`),
+  createVersion: (
+    projectId: number,
+    payload: { version_name?: string; description?: string; include_unannotated?: boolean }
+  ) =>
+    request<DatasetVersion>(`/projects/${projectId}/versions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteVersion: (projectId: number, versionId: number) =>
+    request<{ deleted: boolean; id: number }>(`/projects/${projectId}/versions/${versionId}`, {
+      method: 'DELETE',
+    }),
+  exportVersionYoloUrl: (
+    projectId: number,
+    versionId: number,
+    deltaOnly = false,
+    renameMode = 'none',
+    renameValue = ''
+  ) => {
+    const params = new URLSearchParams({
+      delta_only: String(deltaOnly),
+      rename_mode: renameMode,
+      rename_value: renameValue,
+    });
+    return `${BASE}/projects/${projectId}/versions/${versionId}/export/yolo?${params.toString()}`;
+  },
   getAnalytics: (projectId: number) =>
     request<AnalyticsData>(`/projects/${projectId}/analytics`),
   importYoloFolder: (

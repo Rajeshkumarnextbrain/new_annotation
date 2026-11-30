@@ -271,3 +271,56 @@ def export_yolo_zip(
 
     buf.seek(0)
     return buf.getvalue()
+
+
+def _normalize_frame_boxes(anns: List[Dict[str, Any]]) -> List[Tuple[int, float, float, float, float]]:
+    return sorted(
+        (
+            int(a["class_id"]),
+            round(float(a["x"]), 6),
+            round(float(a["y"]), 6),
+            round(float(a["w"]), 6),
+            round(float(a["h"]), 6),
+        )
+        for a in anns
+    )
+
+
+def compute_snapshot_diff(base_snap: Dict[str, Any], target_snap: Dict[str, Any]) -> Dict[str, Any]:
+    """Compare target_snap against base_snap and return frame/box change counts and delta_frame_ids."""
+    base_frames = {int(f["id"]): f for f in base_snap.get("frames", [])}
+    target_frames = {int(f["id"]): f for f in target_snap.get("frames", [])}
+    base_anns = {int(k): v for k, v in base_snap.get("annotations_by_frame", {}).items()}
+    target_anns = {int(k): v for k, v in target_snap.get("annotations_by_frame", {}).items()}
+
+    base_ids = set(base_frames.keys())
+    target_ids = set(target_frames.keys())
+
+    added_ids = target_ids - base_ids
+    removed_ids = base_ids - target_ids
+    common_ids = base_ids & target_ids
+
+    modified_ids = set()
+    for fid in common_ids:
+        if base_frames[fid].get("split") != target_frames[fid].get("split"):
+            modified_ids.add(fid)
+            continue
+        if _normalize_frame_boxes(base_anns.get(fid, [])) != _normalize_frame_boxes(target_anns.get(fid, [])):
+            modified_ids.add(fid)
+
+    added_boxes = sum(len(target_anns.get(fid, [])) for fid in added_ids) + sum(
+        max(0, len(target_anns.get(fid, [])) - len(base_anns.get(fid, []))) for fid in modified_ids
+    )
+    removed_boxes = sum(len(base_anns.get(fid, [])) for fid in removed_ids) + sum(
+        max(0, len(base_anns.get(fid, [])) - len(target_anns.get(fid, []))) for fid in modified_ids
+    )
+
+    delta_ids = sorted(added_ids | modified_ids)
+    return {
+        "added_frames": len(added_ids),
+        "modified_frames": len(modified_ids),
+        "removed_frames": len(removed_ids),
+        "added_boxes": added_boxes,
+        "removed_boxes": removed_boxes,
+        "delta_frame_ids": delta_ids,
+    }

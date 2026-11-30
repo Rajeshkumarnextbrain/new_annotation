@@ -113,7 +113,15 @@ class SplitRequest(BaseModel):
     video_aware: bool = True
     per_video_sequential: bool = True
     include_unannotated: bool = False
+    preserve_existing_splits: bool = False
+    preserve_version_id: Optional[int] = None
     seed: int = 42
+
+
+class VersionCreate(BaseModel):
+    version_name: Optional[str] = None
+    description: str = ""
+    include_unannotated: bool = False
 
 
 class YoloImportFolderRequest(BaseModel):

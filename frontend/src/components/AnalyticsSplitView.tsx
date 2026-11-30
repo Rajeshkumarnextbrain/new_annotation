@@ -3,12 +3,16 @@ import {
   BarChart3,
   Download,
   FolderInput,
+  History,
   PieChart,
+  Plus,
   RefreshCw,
   Split,
+  Trash2,
 } from 'lucide-react';
-import type { AnalyticsData } from '../types';
+import type { AnalyticsData, DatasetVersion, VersionsListResponse } from '../types';
 import { api } from '../api/client';
+import { ConfirmModal } from './ConfirmModal';
 
 interface Props {
   projectId: number;
@@ -33,7 +37,16 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   const [videoAware, setVideoAware] = useState(true);
   const [perVideoSequential, setPerVideoSequential] = useState(true);
   const [includeUnannotated, setIncludeUnannotated] = useState(false);
+  const [preserveSplits, setPreserveSplits] = useState(false);
+  const [preserveVersionId, setPreserveVersionId] = useState<number | ''>('');
   const [splitMsg, setSplitMsg] = useState('');
+
+  const [versionsData, setVersionsData] = useState<VersionsListResponse | null>(null);
+  const [versionName, setVersionName] = useState('');
+  const [versionDesc, setVersionDesc] = useState('');
+  const [creatingVersion, setCreatingVersion] = useState(false);
+  const [versionMsg, setVersionMsg] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<DatasetVersion | null>(null);
 
   const [renameMode, setRenameMode] = useState<'none' | 'prefix' | 'suffix' | 'full'>('none');
   const [renameValue, setRenameValue] = useState('');
@@ -52,8 +65,12 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   const loadAnalytics = async () => {
     setLoading(true);
     try {
-      const data = await api.getAnalytics(projectId);
+      const [data, verData] = await Promise.all([
+        api.getAnalytics(projectId),
+        api.listVersions(projectId),
+      ]);
       setAnalytics(data);
+      setVersionsData(verData);
     } finally {
       setLoading(false);
     }
@@ -75,9 +92,15 @@ export const AnalyticsSplitView: React.FC<Props> = ({
         video_aware: videoAware,
         per_video_sequential: perVideoSequential,
         include_unannotated: includeUnannotated,
+        preserve_existing_splits: preserveSplits,
+        preserve_version_id: preserveSplits && preserveVersionId !== '' ? Number(preserveVersionId) : null,
       });
+      const preservedNote =
+        preserveSplits && res.preserved_frames !== undefined
+          ? ` (${res.preserved_frames} preserved, ${res.newly_split_frames ?? 0} newly split)`
+          : '';
       setSplitMsg(
-        `Split ${res.total_frames} frames → Train: ${res.splits.train || 0}, Val: ${
+        `Split ${res.total_frames} frames${preservedNote} → Train: ${res.splits.train || 0}, Val: ${
           res.splits.val || 0
         }, Test: ${res.splits.test || 0}`
       );
@@ -86,6 +109,40 @@ export const AnalyticsSplitView: React.FC<Props> = ({
       setSplitMsg(`Error: ${err.message}`);
     } finally {
       setSplitting(false);
+    }
+  };
+
+  const handleCreateVersion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVersionMsg('');
+    setCreatingVersion(true);
+    try {
+      const created = await api.createVersion(projectId, {
+        version_name: versionName.trim() || undefined,
+        description: versionDesc.trim(),
+        include_unannotated: includeUnannotated,
+      });
+      setVersionName('');
+      setVersionDesc('');
+      setVersionMsg(`Saved snapshot ${created.version_name} (${created.frame_count} frames, ${created.box_count} boxes)`);
+      loadAnalytics();
+    } catch (err: any) {
+      setVersionMsg(`Error: ${err.message}`);
+    } finally {
+      setCreatingVersion(false);
+    }
+  };
+
+  const handleConfirmDeleteVersion = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.deleteVersion(projectId, deleteTarget.id);
+      setVersionMsg(`Deleted version ${deleteTarget.version_name}`);
+      setDeleteTarget(null);
+      loadAnalytics();
+    } catch (err: any) {
+      setVersionMsg(`Error: ${err.message}`);
+      setDeleteTarget(null);
     }
   };
 
@@ -273,6 +330,31 @@ export const AnalyticsSplitView: React.FC<Props> = ({
               />
               Include unannotated frames (0 boxes)
             </label>
+            <div className="flex flex-wrap items-center gap-2 w-full">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={preserveSplits}
+                  onChange={(e) => setPreserveSplits(e.target.checked)}
+                  className="accent-[#0B7A6F]"
+                />
+                Preserve previous splits (only split new frames)
+              </label>
+              {preserveSplits && versionsData && versionsData.versions.length > 0 && (
+                <select
+                  value={preserveVersionId}
+                  onChange={(e) => setPreserveVersionId(e.target.value ? Number(e.target.value) : '')}
+                  className="bg-white border border-[#C4CCC7] px-2 py-1 text-xs font-mono-label text-[#13241F]"
+                >
+                  <option value="">Latest ({versionsData.versions[0].version_name})</option>
+                  {versionsData.versions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.version_name} ({v.frame_count}f)
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
             {!perVideoSequential && (
               <>
                 <label className="flex items-center gap-2 cursor-pointer">
@@ -534,6 +616,156 @@ export const AnalyticsSplitView: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      {/* Dataset Versions & Incremental Export */}
+      <div className="bg-[#EEF2EF] border border-[#C4CCC7] rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-[#0B7A6F]" />
+            <h3 className="font-bold text-sm text-[#13241F]">
+              Dataset Versions &amp; Incremental Export
+            </h3>
+          </div>
+          {versionsData && (
+            <div className="font-mono-label text-[11px] flex flex-wrap items-center gap-2">
+              {versionsData.versions.length === 0 ? (
+                <span className="text-[#76817B]">
+                  No snapshots saved yet ({versionsData.workspace_frames} annotated frames ready)
+                </span>
+              ) : versionsData.workspace_diff.added_frames === 0 &&
+                versionsData.workspace_diff.modified_frames === 0 &&
+                versionsData.workspace_diff.removed_frames === 0 ? (
+                <span className="px-2 py-0.5 bg-[#0B7A6F]/15 text-[#0B7A6F] border border-[#0B7A6F]/30">
+                  Workspace matches {versionsData.versions[0].version_name}
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 bg-[#E8553D]/15 text-[#E8553D] border border-[#E8553D]/30">
+                  Unsaved vs {versionsData.versions[0].version_name}: +{versionsData.workspace_diff.added_frames}f, ~{versionsData.workspace_diff.modified_frames}mod, +{versionsData.workspace_diff.added_boxes}b
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <form onSubmit={handleCreateVersion} className="flex flex-wrap items-center gap-2 text-xs">
+          <input
+            type="text"
+            placeholder="Version (auto: v1, v2...)"
+            value={versionName}
+            onChange={(e) => setVersionName(e.target.value)}
+            className="w-44 bg-white border border-[#C4CCC7] px-3 py-1.5 text-[#13241F] font-mono-label"
+          />
+          <input
+            type="text"
+            placeholder="Notes (e.g., Added night camera clips)"
+            value={versionDesc}
+            onChange={(e) => setVersionDesc(e.target.value)}
+            className="flex-1 min-w-[200px] bg-white border border-[#C4CCC7] px-3 py-1.5 text-[#13241F]"
+          />
+          <button
+            type="submit"
+            disabled={creatingVersion}
+            className="bg-[#0B7A6F] hover:bg-[#13241F] disabled:opacity-50 text-white font-mono-label px-4 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {creatingVersion ? 'Saving...' : 'Save Snapshot'}
+          </button>
+        </form>
+
+        {versionMsg && (
+          <p className={`font-mono-label text-xs ${versionMsg.startsWith('Error') ? 'text-[#E8553D]' : 'text-[#0B7A6F]'}`}>
+            {versionMsg}
+          </p>
+        )}
+
+        {versionsData && versionsData.versions.length > 0 && (
+          <div className="space-y-2">
+            {versionsData.versions.map((v) => {
+              const diff = v.diff_vs_prev;
+              const deltaCount = diff ? diff.added_frames + diff.modified_frames : v.frame_count;
+              return (
+                <div
+                  key={v.id}
+                  className="bg-white border border-[#C4CCC7] rounded-lg p-3 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono-label text-xs font-bold px-2 py-0.5 bg-[#13241F] text-white">
+                        {v.version_name}
+                      </span>
+                      <span className="font-mono-label text-xs text-[#13241F] tabular-nums">
+                        {v.frame_count} frames &bull; {v.box_count} boxes
+                      </span>
+                      <span className="font-mono-label text-[11px] text-[#76817B] tabular-nums">
+                        (T:{v.split_counts.train || 0} / V:{v.split_counts.val || 0} / Te:{v.split_counts.test || 0})
+                      </span>
+                      {diff && (
+                        <span className="font-mono-label text-[11px] text-[#0B7A6F] bg-[#0B7A6F]/10 px-1.5 py-0.5">
+                          +{diff.added_frames}f / ~{diff.modified_frames}m / +{diff.added_boxes}b
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#76817B]">
+                      <span>{v.created_at}</span>
+                      {v.description && <span>&bull; {v.description}</span>}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={api.exportVersionYoloUrl(projectId, v.id, false, renameMode, renameValue)}
+                      download
+                      className="bg-[#13241F] hover:bg-[#0B7A6F] text-white font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors"
+                      title="Export all frames & labels in this version"
+                    >
+                      <Download className="w-3 h-3" />
+                      Full (.zip)
+                    </a>
+                    <a
+                      href={
+                        deltaCount > 0
+                          ? api.exportVersionYoloUrl(projectId, v.id, true, renameMode, renameValue)
+                          : undefined
+                      }
+                      download
+                      aria-disabled={deltaCount === 0}
+                      onClick={(e) => {
+                        if (deltaCount === 0) e.preventDefault();
+                      }}
+                      className={`font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors border ${
+                        deltaCount > 0
+                          ? 'bg-[#E8553D] hover:bg-[#d1432c] text-white border-[#E8553D]'
+                          : 'bg-[#EEF2EF] text-[#76817B] border-[#C4CCC7] cursor-not-allowed opacity-60'
+                      }`}
+                      title="Export only newly added or modified frames since the previous version"
+                    >
+                      <Download className="w-3 h-3" />
+                      Delta Only ({deltaCount}f)
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(v)}
+                      className="p-1.5 text-[#76817B] hover:text-[#E8553D] border border-[#C4CCC7] bg-white cursor-pointer"
+                      title={`Delete ${v.version_name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <ConfirmModal
+        open={deleteTarget !== null}
+        title="Delete Dataset Version"
+        message={`Delete snapshot "${deleteTarget?.version_name}"? Your project frames and annotations will NOT be deleted—only this saved version snapshot.`}
+        confirmLabel="Delete Version"
+        onConfirm={handleConfirmDeleteVersion}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 };

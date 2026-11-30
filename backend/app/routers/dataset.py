@@ -1,14 +1,17 @@
+import json
+import re
 from collections import defaultdict
 from pathlib import Path
+from typing import Optional
 import cv2
 import yaml
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
 from ..database import db_session
-from ..models import SplitRequest, YoloImportFolderRequest
+from ..models import SplitRequest, VersionCreate, YoloImportFolderRequest
 from ..services.video_service import IMAGE_EXTS
-from ..services.yolo_service import compute_analytics, compute_splits, export_yolo_zip
+from ..services.yolo_service import compute_analytics, compute_snapshot_diff, compute_splits, export_yolo_zip
 from .projects import DEFAULT_COLORS
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["dataset"])
@@ -42,20 +45,55 @@ def split_dataset(project_id: int, payload: SplitRequest):
         if not target_frames:
             raise HTTPException(400, "No annotated frames found to split")
 
+        preserved_map: dict[int, str] = {}
+        if payload.preserve_existing_splits:
+            ref_row = None
+            if payload.preserve_version_id is not None:
+                ref_row = conn.execute(
+                    "SELECT snapshot_json FROM dataset_versions WHERE id = ? AND project_id = ?",
+                    (payload.preserve_version_id, project_id),
+                ).fetchone()
+                if not ref_row:
+                    raise HTTPException(404, "Reference version not found")
+            else:
+                ref_row = conn.execute(
+                    "SELECT snapshot_json FROM dataset_versions WHERE project_id = ? ORDER BY id DESC LIMIT 1",
+                    (project_id,),
+                ).fetchone()
+
+            if ref_row:
+                ref_snap = json.loads(ref_row["snapshot_json"])
+                for sf in ref_snap.get("frames", []):
+                    if sf.get("split") in {"train", "val", "test"}:
+                        preserved_map[int(sf["id"])] = sf["split"]
+            else:
+                for f in frames:
+                    if f.get("split") in {"train", "val", "test"}:
+                        preserved_map[int(f["id"])] = f["split"]
+
         # Reset all project frames to unassigned first
         conn.execute("UPDATE frames SET split = 'unassigned' WHERE project_id = ?", (project_id,))
 
-        assignments = compute_splits(
-            frames=target_frames,
-            annotations_by_frame=anns_by_frame,
-            train_ratio=payload.train_ratio,
-            val_ratio=payload.val_ratio,
-            test_ratio=payload.test_ratio,
-            stratified=payload.stratified,
-            video_aware=payload.video_aware,
-            per_video_sequential=payload.per_video_sequential,
-            seed=payload.seed,
-        )
+        preserved_assignments = {
+            f["id"]: preserved_map[f["id"]] for f in target_frames if f["id"] in preserved_map
+        }
+        new_frames = [f for f in target_frames if f["id"] not in preserved_map]
+
+        new_assignments: dict[int, str] = {}
+        if new_frames:
+            new_assignments = compute_splits(
+                frames=new_frames,
+                annotations_by_frame=anns_by_frame,
+                train_ratio=payload.train_ratio,
+                val_ratio=payload.val_ratio,
+                test_ratio=payload.test_ratio,
+                stratified=payload.stratified,
+                video_aware=payload.video_aware,
+                per_video_sequential=payload.per_video_sequential,
+                seed=payload.seed,
+            )
+
+        assignments = {**preserved_assignments, **new_assignments}
         conn.executemany(
             "UPDATE frames SET split = ? WHERE id = ?",
             [(split_val, fid) for fid, split_val in assignments.items()],
@@ -63,7 +101,12 @@ def split_dataset(project_id: int, payload: SplitRequest):
         counts = defaultdict(int)
         for sp in assignments.values():
             counts[sp] += 1
-        return {"splits": dict(counts), "total_frames": len(assignments)}
+        return {
+            "splits": dict(counts),
+            "total_frames": len(assignments),
+            "preserved_frames": len(preserved_assignments),
+            "newly_split_frames": len(new_assignments),
+        }
 
 
 @router.get("/analytics")
@@ -240,3 +283,249 @@ def import_yolo_folder(project_id: int, payload: YoloImportFolderRequest):
             "imported_frames": imported_frames,
             "imported_annotations": imported_anns,
         }
+
+
+def _build_workspace_snapshot(conn, project_id: int, include_unannotated: bool = False) -> dict:
+    classes = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, name, color, class_index FROM classes WHERE project_id = ? ORDER BY class_index ASC",
+            (project_id,),
+        ).fetchall()
+    ]
+    frames = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, sequence_id, frame_index, file_path, split, width, height FROM frames WHERE project_id = ? ORDER BY sequence_id ASC, frame_index ASC, id ASC",
+            (project_id,),
+        ).fetchall()
+    ]
+    anns = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT a.id, a.frame_id, a.class_id, a.x, a.y, a.w, a.h FROM annotations a JOIN frames f ON a.frame_id = f.id WHERE f.project_id = ?",
+            (project_id,),
+        ).fetchall()
+    ]
+    anns_by_frame: dict[str, list[dict]] = defaultdict(list)
+    for a in anns:
+        anns_by_frame[str(a["frame_id"])].append(
+            {"id": a["id"], "class_id": a["class_id"], "x": a["x"], "y": a["y"], "w": a["w"], "h": a["h"]}
+        )
+
+    snap_frames = (
+        frames
+        if include_unannotated
+        else [f for f in frames if len(anns_by_frame.get(str(f["id"]), [])) > 0]
+    )
+    snap_anns = {str(f["id"]): anns_by_frame.get(str(f["id"]), []) for f in snap_frames if anns_by_frame.get(str(f["id"]))}
+    return {
+        "classes": classes,
+        "frames": snap_frames,
+        "annotations_by_frame": snap_anns,
+    }
+
+
+def _split_counts_from_snapshot(snap: dict) -> dict[str, int]:
+    counts: dict[str, int] = {"train": 0, "val": 0, "test": 0, "unassigned": 0}
+    for f in snap.get("frames", []):
+        sp = f.get("split") if f.get("split") in {"train", "val", "test"} else "unassigned"
+        counts[sp] += 1
+    return counts
+
+
+@router.get("/versions")
+def list_versions(project_id: int):
+    with db_session() as conn:
+        proj = conn.execute("SELECT id FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not proj:
+            raise HTTPException(404, "Project not found")
+
+        rows = conn.execute(
+            "SELECT id, project_id, version_name, description, snapshot_json, frame_count, box_count, created_at "
+            "FROM dataset_versions WHERE project_id = ? ORDER BY id ASC",
+            (project_id,),
+        ).fetchall()
+
+        versions = []
+        prev_snap: dict = {}
+        for r in rows:
+            snap = json.loads(r["snapshot_json"])
+            diff = compute_snapshot_diff(prev_snap, snap)
+            versions.append(
+                {
+                    "id": r["id"],
+                    "project_id": r["project_id"],
+                    "version_name": r["version_name"],
+                    "description": r["description"] or "",
+                    "frame_count": r["frame_count"],
+                    "box_count": r["box_count"],
+                    "split_counts": _split_counts_from_snapshot(snap),
+                    "created_at": r["created_at"],
+                    "diff_vs_prev": {k: v for k, v in diff.items() if k != "delta_frame_ids"},
+                }
+            )
+            prev_snap = snap
+
+        workspace_snap = _build_workspace_snapshot(conn, project_id, include_unannotated=False)
+        workspace_diff = compute_snapshot_diff(prev_snap, workspace_snap)
+        return {
+            "versions": list(reversed(versions)),
+            "workspace_diff": {k: v for k, v in workspace_diff.items() if k != "delta_frame_ids"},
+            "workspace_frames": len(workspace_snap["frames"]),
+            "workspace_boxes": sum(len(v) for v in workspace_snap["annotations_by_frame"].values()),
+        }
+
+
+@router.post("/versions")
+def create_version(project_id: int, payload: VersionCreate):
+    with db_session() as conn:
+        proj = conn.execute("SELECT id FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not proj:
+            raise HTTPException(404, "Project not found")
+
+        snap = _build_workspace_snapshot(conn, project_id, include_unannotated=payload.include_unannotated)
+        if not snap["frames"]:
+            raise HTTPException(400, "No frames found to snapshot")
+
+        vname = (payload.version_name or "").strip()
+        if not vname:
+            existing_names = [
+                r["version_name"]
+                for r in conn.execute("SELECT version_name FROM dataset_versions WHERE project_id = ?", (project_id,)).fetchall()
+            ]
+            max_n = 0
+            for name in existing_names:
+                m = re.match(r"^v(\d+)$", name, re.IGNORECASE)
+                if m:
+                    max_n = max(max_n, int(m.group(1)))
+            vname = f"v{max_n + 1}"
+
+        dup = conn.execute(
+            "SELECT id FROM dataset_versions WHERE project_id = ? AND version_name = ?",
+            (project_id, vname),
+        ).fetchone()
+        if dup:
+            raise HTTPException(400, f"Version '{vname}' already exists")
+
+        frame_count = len(snap["frames"])
+        box_count = sum(len(v) for v in snap["annotations_by_frame"].values())
+        cur = conn.execute(
+            "INSERT INTO dataset_versions (project_id, version_name, description, snapshot_json, frame_count, box_count) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (project_id, vname, payload.description.strip(), json.dumps(snap), frame_count, box_count),
+        )
+        row = conn.execute(
+            "SELECT id, project_id, version_name, description, frame_count, box_count, created_at "
+            "FROM dataset_versions WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+        res = dict(row)
+        res["split_counts"] = _split_counts_from_snapshot(snap)
+        return res
+
+
+@router.delete("/versions/{version_id}")
+def delete_version(project_id: int, version_id: int):
+    with db_session() as conn:
+        cur = conn.execute(
+            "DELETE FROM dataset_versions WHERE id = ? AND project_id = ?",
+            (version_id, project_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Version not found")
+        return {"deleted": True, "id": version_id}
+
+
+@router.get("/versions/{version_id}/diff")
+def get_version_diff(project_id: int, version_id: int, compare_to_version_id: Optional[int] = None):
+    with db_session() as conn:
+        ver = conn.execute(
+            "SELECT * FROM dataset_versions WHERE id = ? AND project_id = ?",
+            (version_id, project_id),
+        ).fetchone()
+        if not ver:
+            raise HTTPException(404, "Version not found")
+
+        target_snap = json.loads(ver["snapshot_json"])
+        base_snap: dict = {}
+        base_name: Optional[str] = None
+
+        if compare_to_version_id is not None:
+            base_row = conn.execute(
+                "SELECT * FROM dataset_versions WHERE id = ? AND project_id = ?",
+                (compare_to_version_id, project_id),
+            ).fetchone()
+            if not base_row:
+                raise HTTPException(404, "Comparison version not found")
+            base_snap = json.loads(base_row["snapshot_json"])
+            base_name = base_row["version_name"]
+        else:
+            prev_row = conn.execute(
+                "SELECT * FROM dataset_versions WHERE project_id = ? AND id < ? ORDER BY id DESC LIMIT 1",
+                (project_id, version_id),
+            ).fetchone()
+            if prev_row:
+                base_snap = json.loads(prev_row["snapshot_json"])
+                base_name = prev_row["version_name"]
+
+        diff = compute_snapshot_diff(base_snap, target_snap)
+        return {
+            "version_id": version_id,
+            "version_name": ver["version_name"],
+            "compared_to": base_name,
+            **diff,
+        }
+
+
+@router.get("/versions/{version_id}/export/yolo")
+def download_version_yolo_export(
+    project_id: int,
+    version_id: int,
+    delta_only: bool = False,
+    rename_mode: str = "none",
+    rename_value: str = "",
+):
+    with db_session() as conn:
+        proj = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not proj:
+            raise HTTPException(404, "Project not found")
+
+        ver = conn.execute(
+            "SELECT * FROM dataset_versions WHERE id = ? AND project_id = ?",
+            (version_id, project_id),
+        ).fetchone()
+        if not ver:
+            raise HTTPException(404, "Version not found")
+
+        snap = json.loads(ver["snapshot_json"])
+        classes = snap.get("classes", [])
+        frames = snap.get("frames", [])
+        anns_by_frame = {int(k): v for k, v in snap.get("annotations_by_frame", {}).items()}
+
+        if delta_only:
+            prev_row = conn.execute(
+                "SELECT snapshot_json FROM dataset_versions WHERE project_id = ? AND id < ? ORDER BY id DESC LIMIT 1",
+                (project_id, version_id),
+            ).fetchone()
+            prev_snap = json.loads(prev_row["snapshot_json"]) if prev_row else {}
+            diff = compute_snapshot_diff(prev_snap, snap)
+            delta_set = set(diff["delta_frame_ids"])
+            frames = [f for f in frames if int(f["id"]) in delta_set]
+
+        safe_proj = "".join(c if c.isalnum() or c in "-_" else "_" for c in proj["name"])
+        safe_ver = "".join(c if c.isalnum() or c in "-_" else "_" for c in ver["version_name"])
+        zip_bytes = export_yolo_zip(
+            f"{safe_proj}_{safe_ver}",
+            classes,
+            frames,
+            anns_by_frame,
+            rename_mode=rename_mode,
+            rename_value=rename_value,
+        )
+        suffix = "_delta" if delta_only else ""
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{safe_proj}_{safe_ver}{suffix}_yolo.zip"'},
+        )

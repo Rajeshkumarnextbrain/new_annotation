@@ -124,6 +124,20 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_frames_seq ON frames(sequence_id, frame_index);
             CREATE INDEX IF NOT EXISTS idx_ann_frame ON annotations(frame_id);
             CREATE INDEX IF NOT EXISTS idx_ann_track ON annotations(track_id);
+
+            CREATE TABLE IF NOT EXISTS dataset_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER NOT NULL,
+                version_name TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                snapshot_json TEXT NOT NULL,
+                frame_count INTEGER DEFAULT 0,
+                box_count INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                UNIQUE(project_id, version_name)
+            );
+            CREATE INDEX IF NOT EXISTS idx_versions_proj ON dataset_versions(project_id);
             """
         )
         # Safe migration for existing databases missing videos.processed
