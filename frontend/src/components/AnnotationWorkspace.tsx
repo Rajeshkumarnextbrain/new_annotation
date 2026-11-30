@@ -647,10 +647,19 @@ export const AnnotationWorkspace: React.FC<Props> = ({
         // Single click without drag in Draw mode: select the smallest/topmost labeled bbox under cursor
         const px = drag.startNormX;
         const py = drag.startNormY;
+        const tolX = 8 / Math.max(1, currentFrame.width * zoom);
+        const tolY = 14 / Math.max(1, currentFrame.height * zoom);
         let hitIdx: number | null = null;
         let bestArea = Infinity;
         annotations.forEach((b, i) => {
-          if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) {
+          const padX = b.w < 0.02 ? tolX : 0;
+          const padY = b.h < 0.02 ? tolY : 0;
+          if (
+            px >= b.x - padX &&
+            px <= b.x + b.w + padX &&
+            py >= b.y - padY &&
+            py <= b.y + b.h + padY
+          ) {
             const area = b.w * b.h;
             if (area <= bestArea) {
               bestArea = area;
@@ -986,10 +995,20 @@ export const AnnotationWorkspace: React.FC<Props> = ({
             e.preventDefault();
             if (!currentFrame || hideBoxes) return;
             const norm = clientToNorm(e.clientX, e.clientY);
+            const tolX = 10 / Math.max(1, currentFrame.width * zoom);
+            const tolY = 22 / Math.max(1, currentFrame.height * zoom);
             let hitIdx: number | null = null;
             let bestArea = Infinity;
             annotations.forEach((b, i) => {
-              if (norm.x >= b.x && norm.x <= b.x + b.w && norm.y >= b.y && norm.y <= b.y + b.h) {
+              const padX = b.w < 0.03 ? tolX : 0.004;
+              const padYTop = tolY; // includes label tag above box
+              const padYBot = b.h < 0.03 ? tolY : 0.004;
+              if (
+                norm.x >= b.x - padX &&
+                norm.x <= b.x + b.w + padX &&
+                norm.y >= b.y - padYTop &&
+                norm.y <= b.y + b.h + padYBot
+              ) {
                 const area = b.w * b.h;
                 if (area <= bestArea) {
                   bestArea = area;

@@ -107,6 +107,10 @@ def track_forward_opencv(
             break
 
         bx, by, bw, bh = map(int, bbox)
+        # Stop tracking if box leaves the frame or collapses to a tiny sliver
+        if bw < 6 or bh < 6 or bx + bw <= 4 or by + bh <= 4 or bx >= fw - 4 or by >= fh - 4:
+            break
+
         nx = max(0.0, min(0.998, bx / fw))
         ny = max(0.0, min(0.998, by / fh))
         nw = max(0.002, min(1.0 - nx, bw / fw))
