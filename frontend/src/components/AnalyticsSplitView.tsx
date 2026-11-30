@@ -126,6 +126,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
       setVersionDesc('');
       setVersionMsg(`Saved snapshot ${created.version_name} (${created.frame_count} frames, ${created.box_count} boxes)`);
       loadAnalytics();
+      onRefreshProject();
     } catch (err: any) {
       setVersionMsg(`Error: ${err.message}`);
     } finally {
@@ -140,6 +141,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
       setVersionMsg(`Deleted version ${deleteTarget.version_name}`);
       setDeleteTarget(null);
       loadAnalytics();
+      onRefreshProject();
     } catch (err: any) {
       setVersionMsg(`Error: ${err.message}`);
       setDeleteTarget(null);

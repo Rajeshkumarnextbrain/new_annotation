@@ -765,6 +765,19 @@ export const AnnotationWorkspace: React.FC<Props> = ({
                                 }`}
                               />
                               <span className="truncate">{activeSeq ? activeSeq.name : 'No sequences'}</span>
+                              {activeSeq?.versions?.map((v) => (
+                                <span
+                                  key={v}
+                                  className="font-mono-label text-[9px] font-bold px-1 py-0.5 bg-[#13241F] text-white shrink-0"
+                                >
+                                  {v}
+                                </span>
+                              ))}
+                              {(activeSeq?.new_frame_count ?? 0) > 0 && (
+                                <span className="font-mono-label text-[9px] font-bold px-1 py-0.5 bg-[#E8553D] text-white shrink-0">
+                                  NEW
+                                </span>
+                              )}
                             </span>
                             <span className="flex items-center gap-1 shrink-0 text-[10px] text-[#76817B] tabular-nums">
                               {activeSeq && `${activeSeq.annotated_frames}/${activeSeq.frame_count}`}
@@ -791,11 +804,29 @@ export const AnnotationWorkspace: React.FC<Props> = ({
                                     }`}
                                   >
                                     <div className="min-w-0 flex-1">
-                                      <div className="flex items-center gap-1.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
                                         <span className="font-medium text-[#13241F] truncate">{s.name}</span>
                                         {isCurr && (
                                           <span className="font-mono-label text-[9px] bg-[#13241F] text-white px-1 py-0.5 shrink-0">
                                             CURRENT
+                                          </span>
+                                        )}
+                                        {s.versions?.map((v) => (
+                                          <span
+                                            key={v}
+                                            className="font-mono-label text-[9px] font-bold bg-[#0B7A6F]/15 text-[#0B7A6F] border border-[#0B7A6F]/30 px-1 py-0.5 shrink-0"
+                                          >
+                                            {v}
+                                          </span>
+                                        ))}
+                                        {(s.new_frame_count ?? 0) > 0 && (
+                                          <span className="font-mono-label text-[9px] font-bold bg-[#E8553D] text-white px-1 py-0.5 shrink-0">
+                                            NEW +{s.new_frame_count}
+                                          </span>
+                                        )}
+                                        {(s.modified_frame_count ?? 0) > 0 && (
+                                          <span className="font-mono-label text-[9px] font-bold bg-amber-500 text-white px-1 py-0.5 shrink-0">
+                                            MOD ~{s.modified_frame_count}
                                           </span>
                                         )}
                                       </div>
@@ -1532,8 +1563,29 @@ export const AnnotationWorkspace: React.FC<Props> = ({
               +10
             </button>
           </div>
-          <div className="font-mono-label text-[11px] text-[#76817B]">
-            {currentFrame ? `${currentFrame.filename} (${currentFrame.width}×${currentFrame.height})` : ''}
+          <div className="font-mono-label text-[11px] text-[#76817B] flex items-center gap-2">
+            {currentFrame && (
+              <>
+                {currentFrame.version_tag && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[#13241F] text-white">
+                    {currentFrame.version_tag}
+                  </span>
+                )}
+                {currentFrame.version_status === 'new' && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[#E8553D] text-white">
+                    NEW
+                  </span>
+                )}
+                {currentFrame.version_status === 'modified' && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 bg-amber-500 text-white">
+                    MODIFIED
+                  </span>
+                )}
+                <span>
+                  {currentFrame.filename} ({currentFrame.width}×{currentFrame.height})
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -1542,14 +1594,24 @@ export const AnnotationWorkspace: React.FC<Props> = ({
           {frames.map((f, i) => {
             const hasAnn = (f.annotation_count || 0) > 0;
             const active = i === frameIdx;
+            const vBadge =
+              f.version_status === 'modified'
+                ? `${f.version_tag || ''} MODIFIED`
+                : f.version_status === 'new'
+                ? 'NEW'
+                : f.version_tag || '';
             return (
               <button
                 key={f.id}
                 onClick={() => goToFrame(i)}
-                title={`Frame ${i + 1}: ${f.annotation_count || 0} box(es)`}
+                title={`Frame ${i + 1}: ${f.annotation_count || 0} box(es)${vBadge ? ` [${vBadge.trim()}]` : ''}`}
                 className={`h-3 flex-1 min-w-[4px] max-w-[16px] transition cursor-pointer ${
                   active
                     ? 'bg-[#E8553D] ring-1 ring-[#13241F]'
+                    : f.version_status === 'modified'
+                    ? 'bg-amber-500'
+                    : hasAnn && f.version_status === 'new'
+                    ? 'bg-[#0B7A6F] border-t-2 border-[#E8553D]'
                     : hasAnn
                     ? 'bg-[#0B7A6F]'
                     : 'bg-[#C4CCC7] hover:bg-[#76817B]'

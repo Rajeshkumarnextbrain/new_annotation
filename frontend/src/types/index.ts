@@ -27,6 +27,9 @@ export interface MediaSequence {
   created_at: string;
   frame_count: number;
   annotated_frames: number;
+  versions?: string[];
+  new_frame_count?: number;
+  modified_frame_count?: number;
 }
 
 export interface VideoItem {
@@ -71,6 +74,8 @@ export interface FrameItem {
   height: number;
   split: 'unassigned' | 'train' | 'val' | 'test';
   annotation_count?: number;
+  version_tag?: string | null;
+  version_status?: 'committed' | 'modified' | 'new';
 }
 
 export interface AnnotationBox {

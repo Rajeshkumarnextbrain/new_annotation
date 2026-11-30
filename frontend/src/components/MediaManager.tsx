@@ -577,7 +577,27 @@ export const MediaManager: React.FC<Props> = ({
                   className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-white/60 transition-colors"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#13241F] truncate">{seq.name}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-xs font-semibold text-[#13241F] truncate">{seq.name}</p>
+                      {seq.versions?.map((v) => (
+                        <span
+                          key={v}
+                          className="font-mono-label text-[9px] font-bold px-1.5 py-0.5 bg-[#13241F] text-white shrink-0"
+                        >
+                          {v}
+                        </span>
+                      ))}
+                      {(seq.new_frame_count ?? 0) > 0 && (
+                        <span className="font-mono-label text-[9px] font-bold px-1.5 py-0.5 bg-[#E8553D] text-white shrink-0">
+                          NEW +{seq.new_frame_count}
+                        </span>
+                      )}
+                      {(seq.modified_frame_count ?? 0) > 0 && (
+                        <span className="font-mono-label text-[9px] font-bold px-1.5 py-0.5 bg-amber-500 text-white shrink-0">
+                          MOD ~{seq.modified_frame_count}
+                        </span>
+                      )}
+                    </div>
                     <p className="font-mono-label text-[10px] text-[#76817B] tabular-nums mt-0.5">
                       {seq.annotated_frames}/{seq.frame_count} annotated
                     </p>

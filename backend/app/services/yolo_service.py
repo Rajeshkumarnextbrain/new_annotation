@@ -324,3 +324,85 @@ def compute_snapshot_diff(base_snap: Dict[str, Any], target_snap: Dict[str, Any]
         "removed_boxes": removed_boxes,
         "delta_frame_ids": delta_ids,
     }
+
+
+def compute_project_version_index(conn, project_id: int) -> Dict[str, Any]:
+    """Compute per-frame and per-sequence version tags and uncommitted status (new/modified/committed)."""
+    import json as _json
+
+    ver_rows = conn.execute(
+        "SELECT id, version_name, snapshot_json FROM dataset_versions WHERE project_id = ? ORDER BY id ASC",
+        (project_id,),
+    ).fetchall()
+
+    frame_first_version: Dict[int, str] = {}
+    seq_versions: Dict[int, List[str]] = defaultdict(list)
+    latest_frames: Dict[int, Dict[str, Any]] = {}
+    latest_anns: Dict[int, List[Dict[str, Any]]] = {}
+
+    for vr in ver_rows:
+        vname = vr["version_name"]
+        snap = _json.loads(vr["snapshot_json"])
+        snap_frames = snap.get("frames", [])
+        snap_anns = {int(k): v for k, v in snap.get("annotations_by_frame", {}).items()}
+        seen_seqs = set()
+        for sf in snap_frames:
+            fid = int(sf["id"])
+            sid = int(sf["sequence_id"])
+            if fid not in frame_first_version:
+                frame_first_version[fid] = vname
+            if sid not in seen_seqs:
+                seen_seqs.add(sid)
+                if vname not in seq_versions[sid]:
+                    seq_versions[sid].append(vname)
+        latest_frames = {int(sf["id"]): sf for sf in snap_frames}
+        latest_anns = snap_anns
+
+    # Current workspace frames and annotations
+    cur_frames = conn.execute(
+        "SELECT id, sequence_id, split FROM frames WHERE project_id = ?",
+        (project_id,),
+    ).fetchall()
+    cur_anns_rows = conn.execute(
+        "SELECT a.frame_id, a.class_id, a.x, a.y, a.w, a.h "
+        "FROM annotations a JOIN frames f ON a.frame_id = f.id WHERE f.project_id = ?",
+        (project_id,),
+    ).fetchall()
+    cur_anns: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    for ar in cur_anns_rows:
+        cur_anns[int(ar["frame_id"])].append(dict(ar))
+
+    frame_status: Dict[int, str] = {}
+    seq_new_counts: Dict[int, int] = defaultdict(int)
+    seq_mod_counts: Dict[int, int] = defaultdict(int)
+    has_versions = len(ver_rows) > 0
+
+    for cf in cur_frames:
+        fid = int(cf["id"])
+        sid = int(cf["sequence_id"])
+        if not has_versions:
+            frame_status[fid] = "new"
+            if len(cur_anns.get(fid, [])) > 0:
+                seq_new_counts[sid] += 1
+            continue
+
+        if fid not in latest_frames:
+            frame_status[fid] = "new"
+            if len(cur_anns.get(fid, [])) > 0 or sid not in seq_versions:
+                seq_new_counts[sid] += 1
+        else:
+            lf = latest_frames[fid]
+            if lf.get("split") != cf["split"] or _normalize_frame_boxes(latest_anns.get(fid, [])) != _normalize_frame_boxes(cur_anns.get(fid, [])):
+                frame_status[fid] = "modified"
+                seq_mod_counts[sid] += 1
+            else:
+                frame_status[fid] = "committed"
+
+    return {
+        "has_versions": has_versions,
+        "frame_first_version": frame_first_version,
+        "frame_status": frame_status,
+        "seq_versions": dict(seq_versions),
+        "seq_new_counts": dict(seq_new_counts),
+        "seq_mod_counts": dict(seq_mod_counts),
+    }

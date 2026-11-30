@@ -9,6 +9,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from ..database import DATA_DIR, db_session
 from ..models import ExtractClipsRequest, FolderImportRequest, VideoLinkRequest
 from ..services.video_service import IMAGE_EXTS, VIDEO_EXTS, delete_preview, extract_clip_frames, probe_video
+from ..services.yolo_service import compute_project_version_index
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["media"])
 
@@ -33,7 +34,16 @@ def list_sequences(project_id: int):
             """,
             (project_id,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        v_idx = compute_project_version_index(conn, project_id)
+        out = []
+        for r in rows:
+            d = dict(r)
+            sid = d["id"]
+            d["versions"] = v_idx["seq_versions"].get(sid, [])
+            d["new_frame_count"] = v_idx["seq_new_counts"].get(sid, 0)
+            d["modified_frame_count"] = v_idx["seq_mod_counts"].get(sid, 0)
+            out.append(d)
+        return out
 
 
 @router.delete("/sequences/{sequence_id}")

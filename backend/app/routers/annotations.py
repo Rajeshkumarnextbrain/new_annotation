@@ -8,6 +8,7 @@ from ..models import (
     TrackStepRequest,
 )
 from ..services.tracker_service import interpolate_track_boxes, track_forward_opencv
+from ..services.yolo_service import compute_project_version_index
 
 router = APIRouter(prefix="/api", tags=["annotations"])
 
@@ -15,6 +16,7 @@ router = APIRouter(prefix="/api", tags=["annotations"])
 @router.get("/sequences/{sequence_id}/frames")
 def list_sequence_frames(sequence_id: int):
     with db_session() as conn:
+        seq = conn.execute("SELECT project_id FROM media_sequences WHERE id = ?", (sequence_id,)).fetchone()
         frames = conn.execute(
             """
             SELECT f.*,
@@ -25,7 +27,16 @@ def list_sequence_frames(sequence_id: int):
             """,
             (sequence_id,),
         ).fetchall()
-        return [dict(r) for r in frames]
+        v_idx = compute_project_version_index(conn, seq["project_id"]) if seq else None
+        out = []
+        for r in frames:
+            d = dict(r)
+            if v_idx:
+                fid = d["id"]
+                d["version_tag"] = v_idx["frame_first_version"].get(fid)
+                d["version_status"] = v_idx["frame_status"].get(fid, "new")
+            out.append(d)
+        return out
 
 
 @router.get("/sequences/{sequence_id}/tracks")
