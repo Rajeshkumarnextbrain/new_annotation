@@ -19,12 +19,14 @@ import { ConfirmModal } from './ConfirmModal';
 interface Props {
   projectId: number;
   projectName?: string;
+  username?: string;
   onRefreshProject: () => void;
 }
 
 export const AnalyticsSplitView: React.FC<Props> = ({
   projectId,
   projectName = 'project',
+  username = '',
   onRefreshProject,
 }) => {
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
@@ -123,6 +125,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
       const created = await api.createVersion(projectId, {
         version_name: versionName.trim() || undefined,
         description: versionDesc.trim(),
+        created_by: username.trim(),
         include_unannotated: includeUnannotated,
       });
       setVersionName('');
@@ -201,7 +204,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
             Refresh
           </button>
           <a
-            href={api.exportYoloUrl(projectId, renameMode, renameValue, includeUnannotated)}
+            href={api.exportYoloUrl(projectId, renameMode, renameValue, includeUnannotated, username)}
             className="bg-[#E8553D] hover:bg-[#C83E28] text-white font-mono-label px-4 py-1.5 text-xs flex items-center gap-1.5 transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
@@ -251,7 +254,11 @@ export const AnalyticsSplitView: React.FC<Props> = ({
               ? `s1_frame_000000${renameValue || '_suffix'}.jpg`
               : renameMode === 'full'
               ? `${renameValue || 'frame'}_000001.jpg`
-              : `${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_YYYYMMDD_HHMMSS_s1_f1_frame_000000.jpg`}
+              : `${
+                  username.trim()
+                    ? `${username.trim().replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '')}_`
+                    : ''
+                }${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_YYYYMMDD_HHMMSS_s1_f1_frame_000000.jpg`}
           </strong>
         </span>
       </div>
@@ -349,6 +356,11 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#76817B]">
                         <span>{v.created_at}</span>
+                        {v.created_by && (
+                          <span className="font-mono-label text-[#13241F] bg-[#EEF2EF] px-1.5 py-0.5 border border-[#C4CCC7]">
+                            by {v.created_by}
+                          </span>
+                        )}
                         {v.description && <span>&bull; {v.description}</span>}
                       </div>
                     </div>
@@ -370,7 +382,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                         )}
                       </button>
                       <a
-                        href={api.exportVersionYoloUrl(projectId, v.id, false, renameMode, renameValue)}
+                        href={api.exportVersionYoloUrl(projectId, v.id, false, renameMode, renameValue, username)}
                         download
                         className="bg-[#13241F] hover:bg-[#0B7A6F] text-white font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors"
                         title="Export all frames & labels in this version"
@@ -381,7 +393,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                       <a
                         href={
                           deltaCount > 0
-                            ? api.exportVersionYoloUrl(projectId, v.id, true, renameMode, renameValue)
+                            ? api.exportVersionYoloUrl(projectId, v.id, true, renameMode, renameValue, username)
                             : undefined
                         }
                         download

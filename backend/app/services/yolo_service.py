@@ -180,6 +180,7 @@ def export_yolo_zip(
     annotations_by_frame: Dict[int, List[Dict[str, Any]]],
     rename_mode: str = "none",
     rename_value: str = "",
+    username: str = "",
 ) -> bytes:
     """
     Build an in-memory ZIP containing YOLO 2D Detect dataset:
@@ -217,6 +218,7 @@ def export_yolo_zip(
 
     clean_val = "".join(c if c.isalnum() or c in "-_" else "_" for c in (rename_value or "").strip())
     safe_proj = "".join(c if c.isalnum() or c in "-_" else "_" for c in (project_name or "proj").strip()) or "proj"
+    safe_user = "".join(c if c.isalnum() or c in "-_" else "_" for c in (username or "").strip()).strip("_")
     export_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     buf = io.BytesIO()
@@ -242,7 +244,8 @@ def export_yolo_zip(
                 prefix_base = clean_val or "frame"
                 base_name = f"{prefix_base}_{export_counter:06d}{suf}"
             else:
-                base_name = f"{safe_proj}_{export_stamp}_s{f['sequence_id']}_f{f['id']}_{src.name}"
+                prefix_id = f"{safe_user}_{safe_proj}" if safe_user else safe_proj
+                base_name = f"{prefix_id}_{export_stamp}_s{f['sequence_id']}_f{f['id']}_{src.name}"
 
             export_counter += 1
 

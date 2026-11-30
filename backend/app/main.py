@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from .database import db_session, init_db
+from .models import UserLogin
 from .routers import annotations, dataset, media, projects
 from .services.video_service import ensure_browser_preview, prefetch_videos
 
@@ -32,6 +33,29 @@ app.include_router(dataset.router)
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.post("/api/auth/login")
+def login_user(payload: UserLogin):
+    uname = payload.username.strip()
+    if not uname:
+        raise HTTPException(400, "Username cannot be empty")
+    with db_session() as conn:
+        existing = conn.execute("SELECT id FROM users WHERE username = ?", (uname,)).fetchone()
+        if existing:
+            conn.execute("UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?", (existing["id"],))
+            uid = existing["id"]
+        else:
+            uid = conn.execute("INSERT INTO users (username) VALUES (?)", (uname,)).lastrowid
+        row = conn.execute("SELECT id, username, created_at, last_login_at FROM users WHERE id = ?", (uid,)).fetchone()
+        return dict(row)
+
+
+@app.get("/api/auth/users")
+def list_users():
+    with db_session() as conn:
+        rows = conn.execute("SELECT id, username, created_at, last_login_at FROM users ORDER BY last_login_at DESC").fetchall()
+        return [dict(r) for r in rows]
 
 
 @app.get("/api/media/frame/{frame_id}")

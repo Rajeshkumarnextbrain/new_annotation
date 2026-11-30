@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Check, ChevronDown, Film, FolderKanban, HelpCircle, Lock, PenTool } from 'lucide-react';
-import type { ClassItem, MediaSequence, Project, VideoItem } from './types';
+import { BarChart3, Check, ChevronDown, Film, FolderKanban, HelpCircle, Lock, PenTool, User } from 'lucide-react';
+import type { ClassItem, MediaSequence, Project, UserAccount, VideoItem } from './types';
 import { api, subscribeLoading } from './api/client';
 import { ProjectList } from './components/ProjectList';
 import { MediaManager } from './components/MediaManager';
@@ -9,8 +9,19 @@ import { AnalyticsSplitView } from './components/AnalyticsSplitView';
 import { HelpView } from './components/HelpView';
 
 type Tab = 'projects' | 'media' | 'annotate' | 'analytics' | 'help';
+const USERNAME_KEY = 'yolo_studio_username';
 
 export default function App() {
+  const [username, setUsername] = useState<string>(() => localStorage.getItem(USERNAME_KEY) || '');
+  const [usernameModalOpen, setUsernameModalOpen] = useState<boolean>(
+    () => !(localStorage.getItem(USERNAME_KEY) || '').trim()
+  );
+  const [usernameInput, setUsernameInput] = useState<string>(
+    () => localStorage.getItem(USERNAME_KEY) || ''
+  );
+  const [knownUsers, setKnownUsers] = useState<UserAccount[]>([]);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState('');
   const [tab, setTab] = useState<Tab>('projects');
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -22,6 +33,19 @@ export default function App() {
 
   useEffect(() => {
     return subscribeLoading(setLoadingCount);
+  }, []);
+
+  useEffect(() => {
+    if (usernameModalOpen || !username.trim()) {
+      api.listUsers().then(setKnownUsers).catch(() => {});
+    }
+  }, [usernameModalOpen, username]);
+
+  // Sync existing localStorage username with backend login record on startup
+  useEffect(() => {
+    if (username.trim()) {
+      api.login(username.trim()).catch(() => {});
+    }
   }, []);
 
   const loadProjects = useCallback(async () => {
@@ -247,6 +271,17 @@ export default function App() {
             </div>
           )}
           <button
+            onClick={() => {
+              setUsernameInput(username);
+              setUsernameModalOpen(true);
+            }}
+            className="px-3 py-1.5 rounded-full font-mono-label text-[11px] flex items-center gap-1.5 border bg-[#E2E7E4] border-[#C4CCC7] text-[#13241F] hover:bg-[#D8DFDB] transition-colors cursor-pointer"
+            title="Switch Annotator Username (used in export filenames)"
+          >
+            <User className="w-3.5 h-3.5 text-[#0B7A6F]" />
+            <span>{username || 'Set User'}</span>
+          </button>
+          <button
             onClick={() => setTab('help')}
             className={`px-3 py-1.5 rounded-full font-mono-label text-[11px] flex items-center gap-1.5 border transition-colors cursor-pointer ${
               tab === 'help'
@@ -311,6 +346,7 @@ export default function App() {
           <AnalyticsSplitView
             projectId={selectedProject.id}
             projectName={selectedProject.name}
+            username={username}
             onRefreshProject={() => {
               loadProjectDetails(selectedProject.id);
               loadProjects();
@@ -320,6 +356,99 @@ export default function App() {
 
         {tab === 'help' && <HelpView />}
       </main>
+
+      {(usernameModalOpen || !username.trim()) && (
+        <div className="fixed inset-0 z-50 bg-[#13241F]/75 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const clean = usernameInput.trim();
+              if (!clean) return;
+              setLoginBusy(true);
+              setLoginError('');
+              try {
+                const user = await api.login(clean);
+                localStorage.setItem(USERNAME_KEY, user.username);
+                setUsername(user.username);
+                setUsernameModalOpen(false);
+              } catch (err: any) {
+                setLoginError(err.message || 'Login failed');
+              } finally {
+                setLoginBusy(false);
+              }
+            }}
+            className="w-full max-w-md bg-[#EEF2EF] border border-[#13241F] rounded-xl overflow-hidden shadow-2xl"
+          >
+            <div className="px-5 py-3.5 border-b border-[#C4CCC7] bg-[#E2E7E4] flex items-center gap-2">
+              <User className="w-4 h-4 text-[#E8553D]" />
+              <h3 className="text-sm font-bold text-[#13241F]">Annotator Login</h3>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-[#13241F]/80 leading-relaxed">
+                Sign in with your username before using YOLO Studio. Your login username is saved in the database, recorded on dataset versions, and prefixed on exported filenames so datasets from multiple annotators stay uniquely identified.
+              </p>
+              {knownUsers.length > 0 && (
+                <div>
+                  <span className="font-mono-label text-[10px] text-[#76817B] block mb-1.5">
+                    RECENT USERS
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {knownUsers.map((u) => (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => setUsernameInput(u.username)}
+                        className={`font-mono-label text-[11px] px-2.5 py-1 border cursor-pointer transition-colors ${
+                          usernameInput.trim() === u.username
+                            ? 'bg-[#13241F] text-white border-[#13241F]'
+                            : 'bg-white text-[#13241F] border-[#C4CCC7] hover:bg-[#D8DFDB]'
+                        }`}
+                      >
+                        {u.username}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div>
+                <label className="font-mono-label text-[11px] text-[#76817B] block mb-1">
+                  USERNAME
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  placeholder="e.g., sami, ravi, team_a"
+                  value={usernameInput}
+                  onChange={(e) => setUsernameInput(e.target.value)}
+                  className="w-full bg-white border border-[#C4CCC7] px-3 py-2 text-sm font-mono-label text-[#13241F] focus:outline-none focus:border-[#E8553D]"
+                />
+              </div>
+              {loginError && (
+                <p className="font-mono-label text-xs text-[#E8553D]">{loginError}</p>
+              )}
+              <div className="flex items-center justify-end gap-2">
+                {username.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setUsernameModalOpen(false)}
+                    className="px-4 py-2 border border-[#76817B] text-[#13241F] font-mono-label text-xs cursor-pointer hover:bg-[#D8DFDB]"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={!usernameInput.trim() || loginBusy}
+                  className="px-4 py-2 bg-[#E8553D] hover:bg-[#C83E28] disabled:opacity-50 text-white font-mono-label text-xs cursor-pointer"
+                >
+                  {loginBusy ? 'Signing in...' : 'Login & Continue'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

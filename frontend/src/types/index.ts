@@ -152,11 +152,19 @@ export interface VersionClassSplitStat {
   total: number;
 }
 
+export interface UserAccount {
+  id: number;
+  username: string;
+  created_at: string;
+  last_login_at: string;
+}
+
 export interface DatasetVersion {
   id: number;
   project_id: number;
   version_name: string;
   description: string;
+  created_by?: string;
   frame_count: number;
   box_count: number;
   split_counts: Record<string, number>;

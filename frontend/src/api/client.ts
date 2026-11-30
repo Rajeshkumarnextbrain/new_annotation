@@ -8,6 +8,7 @@ import type {
   MediaSequence,
   Project,
   TrackSummary,
+  UserAccount,
   VersionsListResponse,
   VideoItem,
 } from '../types';
@@ -50,6 +51,15 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // Auth / Login
+  login: (username: string) =>
+    request<UserAccount>('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username }),
+    }),
+  listUsers: () => request<UserAccount[]>('/auth/users'),
+
   // Projects
   listProjects: () => request<Project[]>('/projects'),
   createProject: (name: string, description = '') =>
@@ -231,7 +241,7 @@ export const api = {
     request<VersionsListResponse>(`/projects/${projectId}/versions`),
   createVersion: (
     projectId: number,
-    payload: { version_name?: string; description?: string; include_unannotated?: boolean }
+    payload: { version_name?: string; description?: string; created_by?: string; include_unannotated?: boolean }
   ) =>
     request<DatasetVersion>(`/projects/${projectId}/versions`, {
       method: 'POST',
@@ -247,12 +257,14 @@ export const api = {
     versionId: number,
     deltaOnly = false,
     renameMode = 'none',
-    renameValue = ''
+    renameValue = '',
+    username = ''
   ) => {
     const params = new URLSearchParams({
       delta_only: String(deltaOnly),
       rename_mode: renameMode,
       rename_value: renameValue,
+      username,
     });
     return `${BASE}/projects/${projectId}/versions/${versionId}/export/yolo?${params.toString()}`;
   },
@@ -279,12 +291,14 @@ export const api = {
     projectId: number,
     renameMode = 'none',
     renameValue = '',
-    includeUnannotated = false
+    includeUnannotated = false,
+    username = ''
   ) => {
     const params = new URLSearchParams({
       rename_mode: renameMode,
       rename_value: renameValue,
       include_unannotated: String(includeUnannotated),
+      username,
     });
     return `${BASE}/projects/${projectId}/export/yolo?${params.toString()}`;
   },

@@ -125,11 +125,19 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_ann_frame ON annotations(frame_id);
             CREATE INDEX IF NOT EXISTS idx_ann_track ON annotations(track_id);
 
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                last_login_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
             CREATE TABLE IF NOT EXISTS dataset_versions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_id INTEGER NOT NULL,
                 version_name TEXT NOT NULL,
                 description TEXT DEFAULT '',
+                created_by TEXT DEFAULT '',
                 snapshot_json TEXT NOT NULL,
                 frame_count INTEGER DEFAULT 0,
                 box_count INTEGER DEFAULT 0,
@@ -144,3 +152,6 @@ def init_db() -> None:
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(videos)").fetchall()]
         if "processed" not in cols:
             conn.execute("ALTER TABLE videos ADD COLUMN processed INTEGER DEFAULT 0")
+        ver_cols = [r["name"] for r in conn.execute("PRAGMA table_info(dataset_versions)").fetchall()]
+        if "created_by" not in ver_cols:
+            conn.execute("ALTER TABLE dataset_versions ADD COLUMN created_by TEXT DEFAULT ''")

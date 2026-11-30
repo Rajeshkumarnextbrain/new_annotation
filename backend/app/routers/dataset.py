@@ -139,6 +139,7 @@ def download_yolo_export(
     rename_mode: str = "none",
     rename_value: str = "",
     include_unannotated: bool = False,
+    username: str = "",
 ):
     with db_session() as conn:
         proj = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
@@ -173,13 +174,21 @@ def download_yolo_export(
         )
 
         zip_bytes = export_yolo_zip(
-            proj["name"], classes, export_frames, anns_by_frame, rename_mode=rename_mode, rename_value=rename_value
+            proj["name"],
+            classes,
+            export_frames,
+            anns_by_frame,
+            rename_mode=rename_mode,
+            rename_value=rename_value,
+            username=username,
         )
         safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in proj["name"])
+        safe_user = "".join(c if c.isalnum() or c in "-_" else "_" for c in (username or "").strip()).strip("_")
+        zip_prefix = f"{safe_user}_{safe_name}" if safe_user else safe_name
         return Response(
             content=zip_bytes,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{safe_name}_yolo.zip"'},
+            headers={"Content-Disposition": f'attachment; filename="{zip_prefix}_yolo.zip"'},
         )
 
 
@@ -380,7 +389,7 @@ def list_versions(project_id: int):
             raise HTTPException(404, "Project not found")
 
         rows = conn.execute(
-            "SELECT id, project_id, version_name, description, snapshot_json, frame_count, box_count, created_at "
+            "SELECT id, project_id, version_name, description, created_by, snapshot_json, frame_count, box_count, created_at "
             "FROM dataset_versions WHERE project_id = ? ORDER BY id ASC",
             (project_id,),
         ).fetchall()
@@ -396,6 +405,7 @@ def list_versions(project_id: int):
                     "project_id": r["project_id"],
                     "version_name": r["version_name"],
                     "description": r["description"] or "",
+                    "created_by": r["created_by"] or "",
                     "frame_count": r["frame_count"],
                     "box_count": r["box_count"],
                     "split_counts": _split_counts_from_snapshot(snap),
@@ -450,12 +460,12 @@ def create_version(project_id: int, payload: VersionCreate):
         frame_count = len(snap["frames"])
         box_count = sum(len(v) for v in snap["annotations_by_frame"].values())
         cur = conn.execute(
-            "INSERT INTO dataset_versions (project_id, version_name, description, snapshot_json, frame_count, box_count) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (project_id, vname, payload.description.strip(), json.dumps(snap), frame_count, box_count),
+            "INSERT INTO dataset_versions (project_id, version_name, description, created_by, snapshot_json, frame_count, box_count) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (project_id, vname, payload.description.strip(), payload.created_by.strip(), json.dumps(snap), frame_count, box_count),
         )
         row = conn.execute(
-            "SELECT id, project_id, version_name, description, frame_count, box_count, created_at "
+            "SELECT id, project_id, version_name, description, created_by, frame_count, box_count, created_at "
             "FROM dataset_versions WHERE id = ?",
             (cur.lastrowid,),
         ).fetchone()
@@ -525,6 +535,7 @@ def download_version_yolo_export(
     delta_only: bool = False,
     rename_mode: str = "none",
     rename_value: str = "",
+    username: str = "",
 ):
     with db_session() as conn:
         proj = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
@@ -555,6 +566,7 @@ def download_version_yolo_export(
 
         safe_proj = "".join(c if c.isalnum() or c in "-_" else "_" for c in proj["name"])
         safe_ver = "".join(c if c.isalnum() or c in "-_" else "_" for c in ver["version_name"])
+        safe_user = "".join(c if c.isalnum() or c in "-_" else "_" for c in (username or "").strip()).strip("_")
         zip_bytes = export_yolo_zip(
             f"{safe_proj}_{safe_ver}",
             classes,
@@ -562,10 +574,12 @@ def download_version_yolo_export(
             anns_by_frame,
             rename_mode=rename_mode,
             rename_value=rename_value,
+            username=username,
         )
         suffix = "_delta" if delta_only else ""
+        zip_prefix = f"{safe_user}_{safe_proj}" if safe_user else safe_proj
         return Response(
             content=zip_bytes,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{safe_proj}_{safe_ver}{suffix}_yolo.zip"'},
+            headers={"Content-Disposition": f'attachment; filename="{zip_prefix}_{safe_ver}{suffix}_yolo.zip"'},
         )

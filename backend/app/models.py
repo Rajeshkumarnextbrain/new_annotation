@@ -2,6 +2,17 @@ from typing import List, Optional, Literal
 from pydantic import BaseModel, Field
 
 
+class UserLogin(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+
+
+class UserOut(BaseModel):
+    id: int
+    username: str
+    created_at: str
+    last_login_at: str
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     description: str = ""
@@ -121,6 +132,7 @@ class SplitRequest(BaseModel):
 class VersionCreate(BaseModel):
     version_name: Optional[str] = None
     description: str = ""
+    created_by: str = ""
     include_unannotated: bool = False
 
 
