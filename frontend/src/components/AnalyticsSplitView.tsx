@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
+  ChevronDown,
+  ChevronUp,
   Download,
   FolderInput,
   History,
@@ -47,6 +49,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   const [creatingVersion, setCreatingVersion] = useState(false);
   const [versionMsg, setVersionMsg] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<DatasetVersion | null>(null);
+  const [expandedVersions, setExpandedVersions] = useState<Record<number, boolean>>({});
 
   const [renameMode, setRenameMode] = useState<'none' | 'prefix' | 'suffix' | 'full'>('none');
   const [renameValue, setRenameValue] = useState('');
@@ -319,74 +322,171 @@ export const AnalyticsSplitView: React.FC<Props> = ({
             {versionsData.versions.map((v) => {
               const diff = v.diff_vs_prev;
               const deltaCount = diff ? diff.added_frames + diff.modified_frames : v.frame_count;
+              const isExpanded = !!expandedVersions[v.id];
+              const classDist = (v.class_split_distribution || []).filter((c) => c.total > 0);
               return (
                 <div
                   key={v.id}
-                  className="bg-white border border-[#C4CCC7] rounded-lg p-3 flex flex-wrap items-center justify-between gap-3"
+                  className="bg-white border border-[#C4CCC7] rounded-lg p-3 space-y-2.5"
                 >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono-label text-xs font-bold px-2 py-0.5 bg-[#13241F] text-white">
-                        {v.version_name}
-                      </span>
-                      <span className="font-mono-label text-xs text-[#13241F] tabular-nums">
-                        {v.frame_count} frames &bull; {v.box_count} boxes
-                      </span>
-                      <span className="font-mono-label text-[11px] text-[#76817B] tabular-nums">
-                        (T:{v.split_counts.train || 0} / V:{v.split_counts.val || 0} / Te:{v.split_counts.test || 0})
-                      </span>
-                      {diff && (
-                        <span className="font-mono-label text-[11px] text-[#0B7A6F] bg-[#0B7A6F]/10 px-1.5 py-0.5">
-                          +{diff.added_frames}f / ~{diff.modified_frames}m / +{diff.added_boxes}b
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-label text-xs font-bold px-2 py-0.5 bg-[#13241F] text-white">
+                          {v.version_name}
                         </span>
-                      )}
+                        <span className="font-mono-label text-xs text-[#13241F] tabular-nums">
+                          {v.frame_count} frames &bull; {v.box_count} boxes
+                        </span>
+                        <span className="font-mono-label text-[11px] text-[#76817B] tabular-nums">
+                          (T:{v.split_counts.train || 0} / V:{v.split_counts.val || 0} / Te:{v.split_counts.test || 0})
+                        </span>
+                        {diff && (
+                          <span className="font-mono-label text-[11px] text-[#0B7A6F] bg-[#0B7A6F]/10 px-1.5 py-0.5">
+                            +{diff.added_frames}f / ~{diff.modified_frames}m / +{diff.added_boxes}b
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#76817B]">
+                        <span>{v.created_at}</span>
+                        {v.description && <span>&bull; {v.description}</span>}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#76817B]">
-                      <span>{v.created_at}</span>
-                      {v.description && <span>&bull; {v.description}</span>}
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedVersions((prev) => ({ ...prev, [v.id]: !prev[v.id] }))
+                        }
+                        className="border border-[#C4CCC7] bg-[#EEF2EF] hover:bg-[#D8DFDB] text-[#13241F] font-mono-label px-2.5 py-1.5 text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                        title="Show class distribution across Train / Val / Test"
+                      >
+                        Classes ({classDist.length})
+                        {isExpanded ? (
+                          <ChevronUp className="w-3 h-3" />
+                        ) : (
+                          <ChevronDown className="w-3 h-3" />
+                        )}
+                      </button>
+                      <a
+                        href={api.exportVersionYoloUrl(projectId, v.id, false, renameMode, renameValue)}
+                        download
+                        className="bg-[#13241F] hover:bg-[#0B7A6F] text-white font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors"
+                        title="Export all frames & labels in this version"
+                      >
+                        <Download className="w-3 h-3" />
+                        Full (.zip)
+                      </a>
+                      <a
+                        href={
+                          deltaCount > 0
+                            ? api.exportVersionYoloUrl(projectId, v.id, true, renameMode, renameValue)
+                            : undefined
+                        }
+                        download
+                        aria-disabled={deltaCount === 0}
+                        onClick={(e) => {
+                          if (deltaCount === 0) e.preventDefault();
+                        }}
+                        className={`font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors border ${
+                          deltaCount > 0
+                            ? 'bg-[#E8553D] hover:bg-[#d1432c] text-white border-[#E8553D]'
+                            : 'bg-[#EEF2EF] text-[#76817B] border-[#C4CCC7] cursor-not-allowed opacity-60'
+                        }`}
+                        title="Export only newly added or modified frames since the previous version"
+                      >
+                        <Download className="w-3 h-3" />
+                        Delta Only ({deltaCount}f)
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(v)}
+                        className="p-1.5 text-[#76817B] hover:text-[#E8553D] border border-[#C4CCC7] bg-white cursor-pointer"
+                        title={`Delete ${v.version_name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={api.exportVersionYoloUrl(projectId, v.id, false, renameMode, renameValue)}
-                      download
-                      className="bg-[#13241F] hover:bg-[#0B7A6F] text-white font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors"
-                      title="Export all frames & labels in this version"
-                    >
-                      <Download className="w-3 h-3" />
-                      Full (.zip)
-                    </a>
-                    <a
-                      href={
-                        deltaCount > 0
-                          ? api.exportVersionYoloUrl(projectId, v.id, true, renameMode, renameValue)
-                          : undefined
-                      }
-                      download
-                      aria-disabled={deltaCount === 0}
-                      onClick={(e) => {
-                        if (deltaCount === 0) e.preventDefault();
-                      }}
-                      className={`font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors border ${
-                        deltaCount > 0
-                          ? 'bg-[#E8553D] hover:bg-[#d1432c] text-white border-[#E8553D]'
-                          : 'bg-[#EEF2EF] text-[#76817B] border-[#C4CCC7] cursor-not-allowed opacity-60'
-                      }`}
-                      title="Export only newly added or modified frames since the previous version"
-                    >
-                      <Download className="w-3 h-3" />
-                      Delta Only ({deltaCount}f)
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(v)}
-                      className="p-1.5 text-[#76817B] hover:text-[#E8553D] border border-[#C4CCC7] bg-white cursor-pointer"
-                      title={`Delete ${v.version_name}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  {isExpanded && (
+                    <div className="border-t border-[#E2E7E4] pt-2.5 overflow-x-auto">
+                      {classDist.length === 0 ? (
+                        <p className="font-mono-label text-[11px] text-[#76817B]">
+                          No bounding boxes in this snapshot.
+                        </p>
+                      ) : (
+                        <table className="w-full text-left font-mono-label text-[11px] border-collapse">
+                          <thead>
+                            <tr className="text-[#76817B] border-b border-[#E2E7E4]">
+                              <th className="py-1 pr-3 font-semibold">CLASS</th>
+                              <th className="py-1 px-2 text-right font-semibold">TRAIN</th>
+                              <th className="py-1 px-2 text-right font-semibold">VAL</th>
+                              <th className="py-1 px-2 text-right font-semibold">TEST</th>
+                              <th className="py-1 pl-2 text-right font-semibold">TOTAL</th>
+                              <th className="py-1 pl-4 w-36 font-semibold">SPLIT RATIO</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EEF2EF]">
+                            {classDist.map((c) => {
+                              const trPct = c.total ? (c.train / c.total) * 100 : 0;
+                              const vaPct = c.total ? (c.val / c.total) * 100 : 0;
+                              const tePct = c.total ? (c.test / c.total) * 100 : 0;
+                              return (
+                                <tr key={c.class_id} className="text-[#13241F]">
+                                  <td className="py-1.5 pr-3 flex items-center gap-2">
+                                    <span
+                                      className="w-2.5 h-2.5 inline-block shrink-0"
+                                      style={{ backgroundColor: c.color }}
+                                    />
+                                    <span className="font-sans font-medium">{c.name}</span>
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right tabular-nums text-[#0B7A6F]">
+                                    {c.train}
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right tabular-nums text-amber-700">
+                                    {c.val}
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right tabular-nums text-[#E8553D]">
+                                    {c.test}
+                                  </td>
+                                  <td className="py-1.5 pl-2 text-right tabular-nums font-bold">
+                                    {c.total}
+                                  </td>
+                                  <td className="py-1.5 pl-4">
+                                    <div className="h-2 w-full bg-[#EEF2EF] flex overflow-hidden">
+                                      {trPct > 0 && (
+                                        <div
+                                          style={{ width: `${trPct}%` }}
+                                          className="bg-[#0B7A6F]"
+                                          title={`Train: ${trPct.toFixed(1)}%`}
+                                        />
+                                      )}
+                                      {vaPct > 0 && (
+                                        <div
+                                          style={{ width: `${vaPct}%` }}
+                                          className="bg-amber-500"
+                                          title={`Val: ${vaPct.toFixed(1)}%`}
+                                        />
+                                      )}
+                                      {tePct > 0 && (
+                                        <div
+                                          style={{ width: `${tePct}%` }}
+                                          className="bg-[#E8553D]"
+                                          title={`Test: ${tePct.toFixed(1)}%`}
+                                        />
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

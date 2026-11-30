@@ -141,6 +141,17 @@ export interface VersionDiffSummary {
   removed_boxes: number;
 }
 
+export interface VersionClassSplitStat {
+  class_id: number;
+  name: string;
+  color: string;
+  train: number;
+  val: number;
+  test: number;
+  unassigned: number;
+  total: number;
+}
+
 export interface DatasetVersion {
   id: number;
   project_id: number;
@@ -149,6 +160,7 @@ export interface DatasetVersion {
   frame_count: number;
   box_count: number;
   split_counts: Record<string, number>;
+  class_split_distribution?: VersionClassSplitStat[];
   created_at: string;
   diff_vs_prev?: VersionDiffSummary;
 }

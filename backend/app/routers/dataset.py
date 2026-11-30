@@ -334,6 +334,44 @@ def _split_counts_from_snapshot(snap: dict) -> dict[str, int]:
     return counts
 
 
+def _class_split_distribution_from_snapshot(snap: dict) -> list[dict]:
+    classes = snap.get("classes", [])
+    frame_splits = {
+        int(f["id"]): (f.get("split") if f.get("split") in {"train", "val", "test"} else "unassigned")
+        for f in snap.get("frames", [])
+    }
+    stats: dict[int, dict[str, int]] = {
+        int(c["id"]): {"train": 0, "val": 0, "test": 0, "unassigned": 0, "total": 0}
+        for c in classes
+    }
+    for fid_str, anns in snap.get("annotations_by_frame", {}).items():
+        sp = frame_splits.get(int(fid_str), "unassigned")
+        for a in anns:
+            cid = int(a["class_id"])
+            if cid in stats:
+                stats[cid][sp] += 1
+                stats[cid]["total"] += 1
+
+    result = []
+    for c in classes:
+        cid = int(c["id"])
+        st = stats[cid]
+        result.append(
+            {
+                "class_id": cid,
+                "name": c["name"],
+                "color": c.get("color", "#3B82F6"),
+                "train": st["train"],
+                "val": st["val"],
+                "test": st["test"],
+                "unassigned": st["unassigned"],
+                "total": st["total"],
+            }
+        )
+    result.sort(key=lambda x: (-x["total"], x["class_id"]))
+    return result
+
+
 @router.get("/versions")
 def list_versions(project_id: int):
     with db_session() as conn:
@@ -361,6 +399,7 @@ def list_versions(project_id: int):
                     "frame_count": r["frame_count"],
                     "box_count": r["box_count"],
                     "split_counts": _split_counts_from_snapshot(snap),
+                    "class_split_distribution": _class_split_distribution_from_snapshot(snap),
                     "created_at": r["created_at"],
                     "diff_vs_prev": {k: v for k, v in diff.items() if k != "delta_frame_ids"},
                 }
@@ -422,6 +461,7 @@ def create_version(project_id: int, payload: VersionCreate):
         ).fetchone()
         res = dict(row)
         res["split_counts"] = _split_counts_from_snapshot(snap)
+        res["class_split_distribution"] = _class_split_distribution_from_snapshot(snap)
         return res
 
 
