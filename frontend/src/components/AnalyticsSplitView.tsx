@@ -14,7 +14,7 @@ import {
   Split,
   Trash2,
 } from 'lucide-react';
-import type { AnalyticsData, DatasetVersion, VersionsListResponse } from '../types';
+import type { AnalyticsData, DatasetVersion, VersionClassSplitStat, VersionsListResponse } from '../types';
 import { api } from '../api/client';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -26,6 +26,170 @@ interface Props {
 }
 
 type SubTab = 'versions' | 'analytics' | 'import';
+
+const ClassSplitGraph: React.FC<{ items: VersionClassSplitStat[] }> = ({ items }) => {
+  const [hovered, setHovered] = useState<VersionClassSplitStat | null>(null);
+
+  if (items.length === 0) {
+    return (
+      <p className="font-mono-label text-[11px] text-[#76817B]">
+        No bounding boxes in this set.
+      </p>
+    );
+  }
+
+  const hasUnassigned = items.some((c) => c.unassigned > 0);
+  const series: { key: 'train' | 'test' | 'val' | 'unassigned'; label: string; color: string }[] = [
+    { key: 'train', label: 'Train', color: '#0B7A6F' },
+    { key: 'test', label: 'Test', color: '#E8553D' },
+    { key: 'val', label: 'Val', color: '#F59E0B' },
+    ...(hasUnassigned ? [{ key: 'unassigned' as const, label: 'Unassigned', color: '#9AA59F' }] : []),
+  ];
+
+  const maxVal = Math.max(
+    1,
+    ...items.flatMap((c) => series.map((s) => c[s.key]))
+  );
+  const groupSlot = hasUnassigned ? 76 : 64;
+  const chartW = Math.max(520, items.length * groupSlot + 60);
+  const chartH = 230;
+  const padL = 46;
+  const padR = 16;
+  const padT = 24;
+  const padB = 76;
+  const plotW = chartW - padL - padR;
+  const plotH = chartH - padT - padB;
+  const slotW = plotW / Math.max(1, items.length);
+  const innerGap = 2;
+  const barW = Math.min(16, Math.max(8, (slotW - 14 - innerGap * (series.length - 1)) / series.length));
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 font-mono-label text-[11px]">
+        <div className="flex flex-wrap items-center gap-3 text-[#13241F]">
+          {series.map((s) => (
+            <span key={s.key} className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 inline-block" style={{ backgroundColor: s.color }} /> {s.label}
+            </span>
+          ))}
+        </div>
+        {hovered && (
+          <span className="bg-[#13241F] text-white px-2 py-0.5">
+            {hovered.name}: {hovered.total} (T:{hovered.train} · Te:{hovered.test} · V:{hovered.val}
+            {hovered.unassigned > 0 ? ` · U:${hovered.unassigned}` : ''})
+          </span>
+        )}
+      </div>
+
+      <div className="bg-[#EEF2EF]/50 border border-[#E2E7E4] p-2 overflow-x-auto">
+        <svg width={chartW} height={chartH} viewBox={`0 0 ${chartW} ${chartH}`} className="block">
+          {ticks.map((t) => {
+            const y = padT + plotH * (1 - t);
+            const val = Math.round(maxVal * t);
+            return (
+              <g key={t}>
+                <line x1={padL} y1={y} x2={chartW - padR} y2={y} stroke="#E2E7E4" strokeWidth={1} />
+                <text
+                  x={padL - 8}
+                  y={y + 4}
+                  textAnchor="end"
+                  fill="#76817B"
+                  fontSize={10}
+                  fontFamily="Space Mono, monospace"
+                >
+                  {val}
+                </text>
+              </g>
+            );
+          })}
+
+          {items.map((c, i) => {
+            const groupTotalW = series.length * barW + (series.length - 1) * innerGap;
+            const startX = padL + i * slotW + (slotW - groupTotalW) / 2;
+            const labelX = padL + i * slotW + slotW / 2;
+            const labelY = padT + plotH + 12;
+
+            return (
+              <g
+                key={c.class_id}
+                onMouseEnter={() => setHovered(c)}
+                onMouseLeave={() => setHovered(null)}
+                className="cursor-pointer"
+              >
+                {series.map((s, si) => {
+                  const val = c[s.key];
+                  const h = maxVal > 0 ? (val / maxVal) * plotH : 0;
+                  const bx = startX + si * (barW + innerGap);
+                  const by = padT + plotH - h;
+                  return (
+                    <g key={s.key}>
+                      <rect
+                        x={bx}
+                        y={val > 0 ? Math.min(by, padT + plotH - 2) : padT + plotH - 1}
+                        width={barW}
+                        height={val > 0 ? Math.max(2, h) : 1}
+                        fill={s.color}
+                        opacity={val > 0 ? 0.95 : 0.2}
+                      />
+                      {val > 0 && (
+                        <text
+                          x={bx + barW / 2}
+                          y={Math.min(by, padT + plotH - 2) - 4}
+                          textAnchor="middle"
+                          fill="#13241F"
+                          fontSize={8}
+                          fontWeight="bold"
+                          fontFamily="Space Mono, monospace"
+                        >
+                          {val}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+                <text
+                  x={labelX}
+                  y={labelY}
+                  textAnchor="end"
+                  transform={`rotate(-35 ${labelX} ${labelY})`}
+                  fill="#13241F"
+                  fontSize={10}
+                  fontFamily="Space Mono, monospace"
+                >
+                  {c.name.length > 14 ? `${c.name.slice(0, 13)}…` : c.name}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5 font-mono-label text-[10px]">
+        {items.map((c) => (
+          <div
+            key={c.class_id}
+            className="bg-[#EEF2EF] border border-[#C4CCC7] px-2 py-1 flex items-center gap-1.5 tabular-nums"
+          >
+            <span className="w-2 h-2 inline-block shrink-0" style={{ backgroundColor: c.color }} />
+            <span className="font-sans font-semibold text-[#13241F]">{c.name}:</span>
+            <span className="text-[#0B7A6F]">T {c.train}</span>
+            <span className="text-[#76817B]">·</span>
+            <span className="text-[#E8553D]">Te {c.test}</span>
+            <span className="text-[#76817B]">·</span>
+            <span className="text-amber-700">V {c.val}</span>
+            {c.unassigned > 0 && (
+              <>
+                <span className="text-[#76817B]">·</span>
+                <span className="text-[#76817B]">U {c.unassigned}</span>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 export const AnalyticsSplitView: React.FC<Props> = ({
   projectId,
@@ -47,8 +211,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   const [videoAware, setVideoAware] = useState(true);
   const [perVideoSequential, setPerVideoSequential] = useState(true);
   const [includeUnannotated, setIncludeUnannotated] = useState(false);
-  const [preserveSplits, setPreserveSplits] = useState(false);
-  const [preserveVersionId, setPreserveVersionId] = useState<number | ''>('');
+  const [splitTarget, setSplitTarget] = useState<string>('full');
   const [showAdvancedSplit, setShowAdvancedSplit] = useState(false);
   const [splitMsg, setSplitMsg] = useState('');
 
@@ -60,6 +223,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   const [versionMsg, setVersionMsg] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<DatasetVersion | null>(null);
   const [expandedVersions, setExpandedVersions] = useState<Record<number, boolean>>({});
+  const [showUnsavedClasses, setShowUnsavedClasses] = useState(false);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
   // Export file naming
@@ -102,6 +266,8 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   const handleSplit = async () => {
     setSplitMsg('');
     setSplitting(true);
+    const preserve = splitTarget !== 'full';
+    const preserveVerId = splitTarget.startsWith('version:') ? Number(splitTarget.split(':')[1]) : null;
     try {
       const res = await api.splitDataset(projectId, {
         train_ratio: trainRatio / 100,
@@ -111,17 +277,17 @@ export const AnalyticsSplitView: React.FC<Props> = ({
         video_aware: videoAware,
         per_video_sequential: perVideoSequential,
         include_unannotated: includeUnannotated,
-        preserve_existing_splits: preserveSplits,
-        preserve_version_id: preserveSplits && preserveVersionId !== '' ? Number(preserveVersionId) : null,
+        preserve_existing_splits: preserve,
+        preserve_version_id: preserveVerId,
       });
       const preservedNote =
-        preserveSplits && res.preserved_frames !== undefined
+        preserve && res.preserved_frames !== undefined
           ? ` (${res.preserved_frames} preserved, ${res.newly_split_frames ?? 0} newly split)`
           : '';
       setSplitMsg(
-        `Split ${res.total_frames} frames${preservedNote} → T: ${res.splits.train || 0}, V: ${
-          res.splits.val || 0
-        }, Te: ${res.splits.test || 0}`
+        `Split ${res.total_frames} frames${preservedNote} → Train: ${res.splits.train || 0}, Test: ${
+          res.splits.test || 0
+        }, Val: ${res.splits.val || 0}`
       );
       loadAnalytics();
     } catch (err: any) {
@@ -260,7 +426,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                   {analytics.total_annotations} Boxes
                 </span>
                 <span className="px-2 py-0.5 bg-white border border-[#C4CCC7] text-[#76817B]">
-                  T:{analytics.split_distribution.train || 0} · V:{analytics.split_distribution.val || 0} · Te:{analytics.split_distribution.test || 0}
+                  T:{analytics.split_distribution.train || 0} · Te:{analytics.split_distribution.test || 0} · V:{analytics.split_distribution.val || 0}
                 </span>
               </div>
             )}
@@ -338,7 +504,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-bold text-sm text-[#13241F] flex items-center gap-2">
                 <Split className="w-4 h-4 text-[#0B7A6F]" />
-                Step 1: Train / Val / Test Split
+                Step 1: Train / Test / Val Split
               </h3>
               <button
                 type="button"
@@ -363,17 +529,6 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                 />
               </div>
               <div className="w-24 font-mono-label text-xs">
-                <label className="text-[#76817B] block mb-1">VAL %</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={valRatio}
-                  onChange={(e) => setValRatio(Number(e.target.value))}
-                  className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] tabular-nums"
-                />
-              </div>
-              <div className="w-24 font-mono-label text-xs">
                 <label className="text-[#76817B] block mb-1">TEST %</label>
                 <input
                   type="number"
@@ -384,31 +539,39 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                   className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] tabular-nums"
                 />
               </div>
-
-              <label className="flex items-center gap-2 text-xs text-[#13241F] cursor-pointer py-1.5">
+              <div className="w-24 font-mono-label text-xs">
+                <label className="text-[#76817B] block mb-1">VAL %</label>
                 <input
-                  type="checkbox"
-                  checked={preserveSplits}
-                  onChange={(e) => setPreserveSplits(e.target.checked)}
-                  className="accent-[#0B7A6F]"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={valRatio}
+                  onChange={(e) => setValRatio(Number(e.target.value))}
+                  className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] tabular-nums"
                 />
-                Keep previous version splits
-              </label>
+              </div>
 
-              {preserveSplits && versionsData && versionsData.versions.length > 0 && (
+              <div className="font-mono-label text-xs min-w-[220px]">
+                <label className="text-[#76817B] block mb-1">SPLIT TARGET</label>
                 <select
-                  value={preserveVersionId}
-                  onChange={(e) => setPreserveVersionId(e.target.value ? Number(e.target.value) : '')}
-                  className="bg-white border border-[#C4CCC7] px-2 py-1.5 text-xs font-mono-label text-[#13241F]"
+                  value={splitTarget}
+                  onChange={(e) => setSplitTarget(e.target.value)}
+                  className="w-full bg-white border border-[#C4CCC7] px-2.5 py-1.5 text-[#13241F] cursor-pointer"
                 >
-                  <option value="">Latest ({versionsData.versions[0].version_name})</option>
-                  {versionsData.versions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.version_name} ({v.frame_count}f)
+                  <option value="full">Full Dataset (re-split all)</option>
+                  <option value="unsaved">
+                    New / Unsaved Only
+                    {versionsData && versionsData.versions.length > 0
+                      ? ` (keep ${versionsData.versions[0].version_name})`
+                      : ' (keep existing splits)'}
+                  </option>
+                  {versionsData?.versions.map((v) => (
+                    <option key={v.id} value={`version:${v.id}`}>
+                      Keep {v.version_name} ({v.frame_count}f) &amp; split newer
                     </option>
                   ))}
                 </select>
-              )}
+              </div>
 
               <button
                 onClick={handleSplit}
@@ -577,6 +740,66 @@ export const AnalyticsSplitView: React.FC<Props> = ({
               </p>
             )}
 
+            {versionsData &&
+              (versionsData.workspace_diff.added_frames > 0 ||
+                versionsData.workspace_diff.modified_frames > 0) && (
+                <div className="bg-[#E8553D]/5 border border-[#E8553D]/40 rounded-lg p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-label text-xs font-bold px-2 py-0.5 bg-[#E8553D] text-white">
+                          UNSAVED
+                        </span>
+                        <span className="font-mono-label text-xs text-[#13241F] tabular-nums">
+                          +{versionsData.workspace_diff.added_frames} new
+                          {versionsData.workspace_diff.modified_frames > 0
+                            ? ` / ~${versionsData.workspace_diff.modified_frames} modified`
+                            : ''}{' '}
+                          frames &bull; +{versionsData.workspace_diff.added_boxes} boxes
+                        </span>
+                        {versionsData.unsaved_split_counts && (
+                          <span className="font-mono-label text-[11px] text-[#76817B] tabular-nums">
+                            (T:{versionsData.unsaved_split_counts.train || 0} / V:
+                            {versionsData.unsaved_split_counts.val || 0} / Te:
+                            {versionsData.unsaved_split_counts.test || 0}
+                            {(versionsData.unsaved_split_counts.unassigned || 0) > 0
+                              ? ` / U:${versionsData.unsaved_split_counts.unassigned}`
+                              : ''}
+                            )
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#76817B]">
+                        Not saved in a snapshot yet — click Save Snapshot above to freeze as a version.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowUnsavedClasses((v) => !v)}
+                      className="border border-[#E8553D]/40 bg-white hover:bg-[#EEF2EF] text-[#13241F] font-mono-label px-2.5 py-1.5 text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      Classes (
+                      {(versionsData.unsaved_class_split_distribution || []).filter((c) => c.total > 0).length}
+                      )
+                      {showUnsavedClasses ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+                  {showUnsavedClasses && (
+                    <div className="border-t border-[#E8553D]/20 pt-2.5">
+                      <ClassSplitGraph
+                        items={(versionsData.unsaved_class_split_distribution || []).filter(
+                          (c) => c.total > 0
+                        )}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
             {versionsData && versionsData.versions.length > 0 && (
               <div className="space-y-2">
                 {versionsData.versions.map((v, idx) => {
@@ -705,80 +928,8 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                       </div>
 
                       {isExpanded && (
-                        <div className="border-t border-[#E2E7E4] pt-2.5 overflow-x-auto">
-                          {classDist.length === 0 ? (
-                            <p className="font-mono-label text-[11px] text-[#76817B]">
-                              No bounding boxes in this snapshot.
-                            </p>
-                          ) : (
-                            <table className="w-full text-left font-mono-label text-[11px] border-collapse">
-                              <thead>
-                                <tr className="text-[#76817B] border-b border-[#E2E7E4]">
-                                  <th className="py-1 pr-3 font-semibold">CLASS</th>
-                                  <th className="py-1 px-2 text-right font-semibold">TRAIN</th>
-                                  <th className="py-1 px-2 text-right font-semibold">VAL</th>
-                                  <th className="py-1 px-2 text-right font-semibold">TEST</th>
-                                  <th className="py-1 pl-2 text-right font-semibold">TOTAL</th>
-                                  <th className="py-1 pl-4 w-36 font-semibold">SPLIT RATIO</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-[#EEF2EF]">
-                                {classDist.map((c) => {
-                                  const trPct = c.total ? (c.train / c.total) * 100 : 0;
-                                  const vaPct = c.total ? (c.val / c.total) * 100 : 0;
-                                  const tePct = c.total ? (c.test / c.total) * 100 : 0;
-                                  return (
-                                    <tr key={c.class_id} className="text-[#13241F]">
-                                      <td className="py-1.5 pr-3 flex items-center gap-2">
-                                        <span
-                                          className="w-2.5 h-2.5 inline-block shrink-0"
-                                          style={{ backgroundColor: c.color }}
-                                        />
-                                        <span className="font-sans font-medium">{c.name}</span>
-                                      </td>
-                                      <td className="py-1.5 px-2 text-right tabular-nums text-[#0B7A6F]">
-                                        {c.train}
-                                      </td>
-                                      <td className="py-1.5 px-2 text-right tabular-nums text-amber-700">
-                                        {c.val}
-                                      </td>
-                                      <td className="py-1.5 px-2 text-right tabular-nums text-[#E8553D]">
-                                        {c.test}
-                                      </td>
-                                      <td className="py-1.5 pl-2 text-right tabular-nums font-bold">
-                                        {c.total}
-                                      </td>
-                                      <td className="py-1.5 pl-4">
-                                        <div className="h-2 w-full bg-[#EEF2EF] flex overflow-hidden">
-                                          {trPct > 0 && (
-                                            <div
-                                              style={{ width: `${trPct}%` }}
-                                              className="bg-[#0B7A6F]"
-                                              title={`Train: ${trPct.toFixed(1)}%`}
-                                            />
-                                          )}
-                                          {vaPct > 0 && (
-                                            <div
-                                              style={{ width: `${vaPct}%` }}
-                                              className="bg-amber-500"
-                                              title={`Val: ${vaPct.toFixed(1)}%`}
-                                            />
-                                          )}
-                                          {tePct > 0 && (
-                                            <div
-                                              style={{ width: `${tePct}%` }}
-                                              className="bg-[#E8553D]"
-                                              title={`Test: ${tePct.toFixed(1)}%`}
-                                            />
-                                          )}
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          )}
+                        <div className="border-t border-[#E2E7E4] pt-2.5">
+                          <ClassSplitGraph items={classDist} />
                         </div>
                       )}
                     </div>

@@ -178,4 +178,6 @@ export interface VersionsListResponse {
   workspace_diff: VersionDiffSummary;
   workspace_frames: number;
   workspace_boxes: number;
+  unsaved_split_counts?: Record<string, number>;
+  unsaved_class_split_distribution?: VersionClassSplitStat[];
 }

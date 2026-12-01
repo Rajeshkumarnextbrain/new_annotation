@@ -418,11 +418,21 @@ def list_versions(project_id: int):
 
         workspace_snap = _build_workspace_snapshot(conn, project_id, include_unannotated=False)
         workspace_diff = compute_snapshot_diff(prev_snap, workspace_snap)
+        delta_set = set(workspace_diff["delta_frame_ids"])
+        unsaved_snap = {
+            "classes": workspace_snap["classes"],
+            "frames": [f for f in workspace_snap["frames"] if int(f["id"]) in delta_set],
+            "annotations_by_frame": {
+                k: v for k, v in workspace_snap["annotations_by_frame"].items() if int(k) in delta_set
+            },
+        }
         return {
             "versions": list(reversed(versions)),
             "workspace_diff": {k: v for k, v in workspace_diff.items() if k != "delta_frame_ids"},
             "workspace_frames": len(workspace_snap["frames"]),
             "workspace_boxes": sum(len(v) for v in workspace_snap["annotations_by_frame"].values()),
+            "unsaved_split_counts": _split_counts_from_snapshot(unsaved_snap),
+            "unsaved_class_split_distribution": _class_split_distribution_from_snapshot(unsaved_snap),
         }
 
 
