@@ -160,6 +160,12 @@ export interface UserAccount {
   last_login_at: string;
 }
 
+export interface SampleFrameInfo {
+  id: number;
+  sequence_id: number;
+  filename: string;
+}
+
 export interface DatasetVersion {
   id: number;
   project_id: number;
@@ -170,6 +176,7 @@ export interface DatasetVersion {
   box_count: number;
   split_counts: Record<string, number>;
   class_split_distribution?: VersionClassSplitStat[];
+  sample_frame?: SampleFrameInfo | null;
   created_at: string;
   diff_vs_prev?: VersionDiffSummary;
 }
@@ -181,4 +188,5 @@ export interface VersionsListResponse {
   workspace_boxes: number;
   unsaved_split_counts?: Record<string, number>;
   unsaved_class_split_distribution?: VersionClassSplitStat[];
+  unsaved_sample_frame?: SampleFrameInfo | null;
 }

@@ -15,7 +15,13 @@ import {
   Split,
   Trash2,
 } from 'lucide-react';
-import type { AnalyticsData, DatasetVersion, VersionClassSplitStat, VersionsListResponse } from '../types';
+import type {
+  AnalyticsData,
+  DatasetVersion,
+  SampleFrameInfo,
+  VersionClassSplitStat,
+  VersionsListResponse,
+} from '../types';
 import { api } from '../api/client';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -420,17 +426,33 @@ export const AnalyticsSplitView: React.FC<Props> = ({
     ...(analytics?.heatmap.flat() || [1])
   );
 
-  const safeUserPrefix = username.trim()
-    ? `${username.trim().replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '')}_`
-    : '';
-  const namingPreview =
-    renameMode === 'prefix'
-      ? `${renameValue || 'prefix_'}s1_frame_000000.jpg`
-      : renameMode === 'suffix'
-      ? `s1_frame_000000${renameValue || '_suffix'}.jpg`
-      : renameMode === 'full'
-      ? `${renameValue || 'frame'}_000001.jpg`
-      : `${safeUserPrefix}${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_p${projectId}_s1_f1_frame_000000.jpg`;
+  const formatExportFilename = (sample?: SampleFrameInfo | null, ownerOverride?: string) => {
+    const owner = (ownerOverride || username).trim();
+    const userPref = owner
+      ? `${owner.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '')}_`
+      : '';
+    const safeProj = projectName.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanVal = renameValue.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    const origName = sample?.filename || 'frame_000000.jpg';
+    const dot = origName.lastIndexOf('.');
+    const origStem = dot > 0 ? origName.slice(0, dot) : origName;
+    const suf = dot > 0 ? origName.slice(dot) : '.jpg';
+    const seqId = sample?.sequence_id ?? 1;
+    const frameId = sample?.id ?? 1;
+
+    if (renameMode === 'prefix' && cleanVal) {
+      return `${cleanVal}s${seqId}_${origStem}${suf}`;
+    }
+    if (renameMode === 'suffix' && cleanVal) {
+      return `s${seqId}_${origStem}${cleanVal}${suf}`;
+    }
+    if (renameMode === 'full') {
+      return `${cleanVal || 'frame'}_000001${suf}`;
+    }
+    return `${userPref}${safeProj}_p${projectId}_s${seqId}_f${frameId}_${origName}`;
+  };
+
+  const namingPreview = formatExportFilename();
 
   return (
     <div className="max-w-5xl w-full mx-auto p-6 space-y-4">
@@ -785,6 +807,12 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                       <p className="text-[11px] text-[#76817B]">
                         Not saved in a snapshot yet — click Save Snapshot above to freeze as a version.
                       </p>
+                      <p className="font-mono-label text-[11px] text-[#76817B]">
+                        Assigned naming:{' '}
+                        <span className="text-[#13241F] font-semibold">
+                          {formatExportFilename(versionsData.unsaved_sample_frame)}
+                        </span>
+                      </p>
                     </div>
                     <button
                       type="button"
@@ -855,6 +883,12 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                             )}
                             {v.description && <span>&bull; {v.description}</span>}
                           </div>
+                          <p className="font-mono-label text-[11px] text-[#76817B]">
+                            Assigned naming:{' '}
+                            <span className="text-[#13241F] font-semibold">
+                              {formatExportFilename(v.sample_frame)}
+                            </span>
+                          </p>
                         </div>
 
                         <div className="flex items-center gap-2">

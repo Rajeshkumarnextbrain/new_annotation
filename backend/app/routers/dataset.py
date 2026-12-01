@@ -354,6 +354,18 @@ def _split_counts_from_snapshot(snap: dict) -> dict[str, int]:
     return counts
 
 
+def _sample_frame_from_snapshot(snap: dict) -> Optional[dict]:
+    frames = snap.get("frames", [])
+    if not frames:
+        return None
+    f0 = frames[0]
+    return {
+        "id": int(f0["id"]),
+        "sequence_id": int(f0["sequence_id"]),
+        "filename": Path(f0["file_path"]).name,
+    }
+
+
 def _class_split_distribution_from_snapshot(snap: dict) -> list[dict]:
     classes = snap.get("classes", [])
     frame_splits = {
@@ -421,6 +433,7 @@ def list_versions(project_id: int):
                     "box_count": r["box_count"],
                     "split_counts": _split_counts_from_snapshot(snap),
                     "class_split_distribution": _class_split_distribution_from_snapshot(snap),
+                    "sample_frame": _sample_frame_from_snapshot(snap),
                     "created_at": r["created_at"],
                     "diff_vs_prev": {k: v for k, v in diff.items() if k != "delta_frame_ids"},
                 }
@@ -444,6 +457,7 @@ def list_versions(project_id: int):
             "workspace_boxes": sum(len(v) for v in workspace_snap["annotations_by_frame"].values()),
             "unsaved_split_counts": _split_counts_from_snapshot(unsaved_snap),
             "unsaved_class_split_distribution": _class_split_distribution_from_snapshot(unsaved_snap),
+            "unsaved_sample_frame": _sample_frame_from_snapshot(unsaved_snap),
         }
 
 
@@ -493,6 +507,7 @@ def create_version(project_id: int, payload: VersionCreate):
         res = dict(row)
         res["split_counts"] = _split_counts_from_snapshot(snap)
         res["class_split_distribution"] = _class_split_distribution_from_snapshot(snap)
+        res["sample_frame"] = _sample_frame_from_snapshot(snap)
         return res
 
 
