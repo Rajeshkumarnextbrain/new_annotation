@@ -421,9 +421,6 @@ export const AnalyticsSplitView: React.FC<Props> = ({
     ...(analytics?.heatmap.flat() || [1])
   );
 
-  const safeUserPrefix = username.trim()
-    ? `${username.trim().replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '')}_`
-    : '';
   const namingPreview =
     renameMode === 'prefix'
       ? `${renameValue || 'prefix_'}s1_frame_000000.jpg`
@@ -431,7 +428,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
       ? `s1_frame_000000${renameValue || '_suffix'}.jpg`
       : renameMode === 'full'
       ? `${renameValue || 'frame'}_000001.jpg`
-      : `${safeUserPrefix}${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_YYYYMMDD_HHMMSS_s1_f1_frame_000000.jpg`;
+      : `${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_p${projectId}_s1_f1_frame_000000.jpg`;
 
   return (
     <div className="max-w-5xl w-full mx-auto p-6 space-y-4">
@@ -698,7 +695,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                     onChange={(e) => setRenameMode(e.target.value as 'none' | 'prefix' | 'suffix' | 'full')}
                     className="bg-[#EEF2EF] border border-[#C4CCC7] px-2 py-1 font-mono-label text-[#13241F]"
                   >
-                    <option value="none">Unique (User + Project + Time)</option>
+                    <option value="none">Unique Stable ID (Project + Seq + Frame)</option>
                     <option value="prefix">Add Prefix</option>
                     <option value="suffix">Add Suffix</option>
                     <option value="full">Full Rename (Sequential)</option>

@@ -189,14 +189,17 @@ def download_yolo_export(
             rename_mode=rename_mode,
             rename_value=rename_value,
             username=username,
+            project_id=project_id,
         )
+        from datetime import datetime
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in proj["name"])
         safe_user = "".join(c if c.isalnum() or c in "-_" else "_" for c in (username or "").strip()).strip("_")
         zip_prefix = f"{safe_user}_{safe_name}" if safe_user else safe_name
         return Response(
             content=zip_bytes,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{zip_prefix}_yolo.zip"'},
+            headers={"Content-Disposition": f'attachment; filename="{zip_prefix}_{stamp}_yolo.zip"'},
         )
 
 
@@ -595,18 +598,21 @@ def download_version_yolo_export(
         safe_ver = "".join(c if c.isalnum() or c in "-_" else "_" for c in ver["version_name"])
         safe_user = "".join(c if c.isalnum() or c in "-_" else "_" for c in (username or "").strip()).strip("_")
         zip_bytes = export_yolo_zip(
-            f"{safe_proj}_{safe_ver}",
+            proj["name"],
             classes,
             frames,
             anns_by_frame,
             rename_mode=rename_mode,
             rename_value=rename_value,
             username=username,
+            project_id=project_id,
         )
+        from datetime import datetime
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         suffix = "_delta" if delta_only else ""
         zip_prefix = f"{safe_user}_{safe_proj}" if safe_user else safe_proj
         return Response(
             content=zip_bytes,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{zip_prefix}_{safe_ver}{suffix}_yolo.zip"'},
+            headers={"Content-Disposition": f'attachment; filename="{zip_prefix}_{safe_ver}{suffix}_{stamp}_yolo.zip"'},
         )

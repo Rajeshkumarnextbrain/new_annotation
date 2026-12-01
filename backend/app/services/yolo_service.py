@@ -186,6 +186,7 @@ def export_yolo_zip(
     rename_mode: str = "none",
     rename_value: str = "",
     username: str = "",
+    project_id: int = 0,
 ) -> bytes:
     """
     Build an in-memory ZIP containing YOLO 2D Detect dataset:
@@ -249,8 +250,7 @@ def export_yolo_zip(
                 prefix_base = clean_val or "frame"
                 base_name = f"{prefix_base}_{export_counter:06d}{suf}"
             else:
-                prefix_id = f"{safe_user}_{safe_proj}" if safe_user else safe_proj
-                base_name = f"{prefix_id}_{export_stamp}_s{f['sequence_id']}_f{f['id']}_{src.name}"
+                base_name = f"{safe_proj}_p{project_id}_s{f['sequence_id']}_f{f['id']}_{src.name}"
 
             export_counter += 1
 
