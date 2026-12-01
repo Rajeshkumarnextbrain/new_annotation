@@ -231,7 +231,6 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   // Export file naming
   const [renameMode, setRenameMode] = useState<'none' | 'prefix' | 'suffix' | 'full'>('none');
   const [renameValue, setRenameValue] = useState('');
-  const [showNaming, setShowNaming] = useState(false);
 
   // Analytics state
   const [hideEmptyClasses, setHideEmptyClasses] = useState(false);
@@ -421,6 +420,9 @@ export const AnalyticsSplitView: React.FC<Props> = ({
     ...(analytics?.heatmap.flat() || [1])
   );
 
+  const safeUserPrefix = username.trim()
+    ? `${username.trim().replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '')}_`
+    : '';
   const namingPreview =
     renameMode === 'prefix'
       ? `${renameValue || 'prefix_'}s1_frame_000000.jpg`
@@ -428,7 +430,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
       ? `s1_frame_000000${renameValue || '_suffix'}.jpg`
       : renameMode === 'full'
       ? `${renameValue || 'frame'}_000001.jpg`
-      : `${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_p${projectId}_s1_f1_frame_000000.jpg`;
+      : `${safeUserPrefix}${projectName.replace(/[^a-zA-Z0-9_-]/g, '_')}_p${projectId}_s1_f1_frame_000000.jpg`;
 
   return (
     <div className="max-w-5xl w-full mx-auto p-6 space-y-4">
@@ -675,27 +677,18 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                   </span>
                 )}
               </div>
-
-              <button
-                type="button"
-                onClick={() => setShowNaming((v) => !v)}
-                className="font-mono-label text-[11px] text-[#76817B] hover:text-[#13241F] flex items-center gap-1 cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                {showNaming ? 'Hide file naming' : 'File naming'}
-              </button>
             </div>
 
-            {showNaming && (
-              <div className="bg-white border border-[#C4CCC7] rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="bg-white border border-[#C4CCC7] rounded-lg px-3 py-2.5 space-y-1.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono-label font-bold text-[#13241F]">NAMING:</span>
+                  <span className="font-mono-label font-bold text-[#13241F]">FILE NAMING:</span>
                   <select
                     value={renameMode}
                     onChange={(e) => setRenameMode(e.target.value as 'none' | 'prefix' | 'suffix' | 'full')}
-                    className="bg-[#EEF2EF] border border-[#C4CCC7] px-2 py-1 font-mono-label text-[#13241F]"
+                    className="bg-[#EEF2EF] border border-[#C4CCC7] px-2 py-1 font-mono-label text-[#13241F] cursor-pointer"
                   >
-                    <option value="none">Unique Stable ID (Project + Seq + Frame)</option>
+                    <option value="none">Unique Stable ID (User + Project + Seq + Frame)</option>
                     <option value="prefix">Add Prefix</option>
                     <option value="suffix">Add Suffix</option>
                     <option value="full">Full Rename (Sequential)</option>
@@ -717,10 +710,13 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                   )}
                 </div>
                 <span className="font-mono-label text-[11px] text-[#76817B] truncate max-w-full">
-                  Preview: <strong className="text-[#13241F]">{namingPreview}</strong>
+                  Example: <strong className="text-[#13241F]">{namingPreview}</strong>
                 </span>
               </div>
-            )}
+              <p className="text-[11px] text-[#76817B]">
+                Applies to all <strong>Live</strong> &amp; <strong>Saved Version</strong> exports — same frame keeps the same name across re-exports for safe merging.
+              </p>
+            </div>
 
             <form onSubmit={handleCreateVersion} className="flex flex-wrap items-center gap-2 text-xs">
               <input
