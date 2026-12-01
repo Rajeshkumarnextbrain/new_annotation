@@ -172,6 +172,14 @@ def download_yolo_export(
             if include_unannotated
             else [f for f in frames if len(anns_by_frame.get(f["id"], [])) > 0]
         )
+        if not export_frames:
+            raise HTTPException(400, "No frames found to export.")
+        unsplit_count = sum(1 for f in export_frames if f.get("split") not in {"train", "val", "test"})
+        if unsplit_count > 0:
+            raise HTTPException(
+                400,
+                f"Cannot export: {unsplit_count} frame(s) do not have a Train / Test / Val split. Please apply Dataset Split first.",
+            )
 
         zip_bytes = export_yolo_zip(
             proj["name"],
@@ -573,6 +581,15 @@ def download_version_yolo_export(
             diff = compute_snapshot_diff(prev_snap, snap)
             delta_set = set(diff["delta_frame_ids"])
             frames = [f for f in frames if int(f["id"]) in delta_set]
+
+        if not frames:
+            raise HTTPException(400, "No frames found to export in this version.")
+        unsplit_count = sum(1 for f in frames if f.get("split") not in {"train", "val", "test"})
+        if unsplit_count > 0:
+            raise HTTPException(
+                400,
+                f"Cannot export {ver['version_name']}: {unsplit_count} frame(s) do not have a Train / Test / Val split. Please apply Dataset Split and save a new snapshot.",
+            )
 
         safe_proj = "".join(c if c.isalnum() or c in "-_" else "_" for c in proj["name"])
         safe_ver = "".join(c if c.isalnum() or c in "-_" else "_" for c in ver["version_name"])

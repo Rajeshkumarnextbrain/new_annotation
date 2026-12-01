@@ -163,6 +163,11 @@ def compute_analytics(
         "total_frames": len(frames),
         "annotated_frames": len(annotated_frame_ids),
         "unannotated_frames": max(0, len(frames) - len(annotated_frame_ids)),
+        "unsplit_annotated_frames": sum(
+            1
+            for f in frames
+            if f["id"] in annotated_frame_ids and f["split"] not in {"train", "val", "test"}
+        ),
         "total_annotations": len(annotations),
         "class_distribution": class_distribution,
         "split_distribution": dict(split_counts),

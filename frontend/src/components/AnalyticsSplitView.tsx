@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   ChevronDown,
   ChevronUp,
@@ -225,6 +226,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
   const [expandedVersions, setExpandedVersions] = useState<Record<number, boolean>>({});
   const [showUnsavedClasses, setShowUnsavedClasses] = useState(false);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [splitAlertMsg, setSplitAlertMsg] = useState<string | null>(null);
 
   // Export file naming
   const [renameMode, setRenameMode] = useState<'none' | 'prefix' | 'suffix' | 'full'>('none');
@@ -340,8 +342,15 @@ export const AnalyticsSplitView: React.FC<Props> = ({
     try {
       const res = await fetch(url);
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `Download failed (${res.status})`);
+        let msg = `Download failed (${res.status})`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.detail) msg = errJson.detail;
+        } catch {
+          const text = await res.text();
+          if (text) msg = text;
+        }
+        throw new Error(msg);
       }
       const disp = res.headers.get('Content-Disposition') || '';
       const match = disp.match(/filename="([^"]+)"/);
@@ -356,10 +365,27 @@ export const AnalyticsSplitView: React.FC<Props> = ({
       a.remove();
       URL.revokeObjectURL(objUrl);
     } catch (err: any) {
-      setVersionMsg(`Error: ${err.message}`);
+      setSplitAlertMsg(err.message);
     } finally {
       setDownloadingKey(null);
     }
+  };
+
+  const handleExportLive = () => {
+    const unsplitCount = includeUnannotated
+      ? analytics?.split_distribution.unassigned || 0
+      : analytics?.unsplit_annotated_frames || 0;
+    if (unsplitCount > 0) {
+      setSplitAlertMsg(
+        `Cannot export yet: ${unsplitCount} frame(s) do not have a Train / Test / Val split. Please run "Apply Split" in Step 1 first.`
+      );
+      return;
+    }
+    handleDownloadZip(
+      'workspace',
+      api.exportYoloUrl(projectId, renameMode, renameValue, includeUnannotated, username),
+      `${projectName}_yolo.zip`
+    );
   };
 
   const handleYoloImport = async (e: React.FormEvent) => {
@@ -443,13 +469,7 @@ export const AnalyticsSplitView: React.FC<Props> = ({
             <button
               type="button"
               disabled={downloadingKey !== null}
-              onClick={() =>
-                handleDownloadZip(
-                  'workspace',
-                  api.exportYoloUrl(projectId, renameMode, renameValue, includeUnannotated, username),
-                  `${projectName}_yolo.zip`
-                )
-              }
+              onClick={handleExportLive}
               className="bg-[#E8553D] hover:bg-[#C83E28] disabled:opacity-60 text-white font-mono-label px-4 py-1.5 text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               {downloadingKey === 'workspace' ? (
@@ -863,13 +883,20 @@ export const AnalyticsSplitView: React.FC<Props> = ({
                           <button
                             type="button"
                             disabled={downloadingKey !== null}
-                            onClick={() =>
+                            onClick={() => {
+                              const unassigned = v.split_counts.unassigned || 0;
+                              if (unassigned > 0) {
+                                setSplitAlertMsg(
+                                  `Cannot export ${v.version_name}: ${unassigned} frame(s) do not have a Train / Test / Val split. Please apply Dataset Split and save a new snapshot.`
+                                );
+                                return;
+                              }
                               handleDownloadZip(
                                 fullKey,
                                 api.exportVersionYoloUrl(projectId, v.id, false, renameMode, renameValue, username),
                                 `${projectName}_${v.version_name}_yolo.zip`
-                              )
-                            }
+                              );
+                            }}
                             className="bg-[#13241F] hover:bg-[#0B7A6F] disabled:opacity-60 text-white font-mono-label px-3 py-1.5 text-[11px] flex items-center gap-1.5 transition-colors cursor-pointer"
                             title={`Download all ${v.frame_count} frames saved in ${v.version_name}`}
                           >
@@ -1167,6 +1194,38 @@ export const AnalyticsSplitView: React.FC<Props> = ({
         onConfirm={handleConfirmDeleteVersion}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      {splitAlertMsg && (
+        <div
+          onClick={() => setSplitAlertMsg(null)}
+          className="fixed inset-0 z-50 bg-[#13241F]/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#EEF2EF] border border-[#13241F] rounded-xl overflow-hidden shadow-2xl"
+          >
+            <div className="px-5 py-3.5 border-b border-[#C4CCC7] bg-[#E2E7E4] flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#E8553D]" />
+              <h3 className="text-sm font-bold text-[#13241F]">Dataset Split Required</h3>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-[#13241F] leading-relaxed">{splitAlertMsg}</p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSplitAlertMsg(null);
+                    setSubTab('versions');
+                  }}
+                  className="px-4 py-1.5 bg-[#E8553D] hover:bg-[#C83E28] text-white font-mono-label text-xs cursor-pointer"
+                >
+                  Go to Step 1: Split
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

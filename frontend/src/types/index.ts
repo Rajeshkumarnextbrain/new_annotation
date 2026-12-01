@@ -107,6 +107,7 @@ export interface AnalyticsData {
   total_frames: number;
   annotated_frames: number;
   unannotated_frames: number;
+  unsplit_annotated_frames?: number;
   total_annotations: number;
   class_distribution: {
     class_id: number;
