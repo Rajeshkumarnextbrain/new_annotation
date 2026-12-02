@@ -98,6 +98,26 @@ def split_dataset(project_id: int, payload: SplitRequest):
             "UPDATE frames SET split = ? WHERE id = ?",
             [(split_val, fid) for fid, split_val in assignments.items()],
         )
+
+        # When doing a Full Dataset re-split, also update splits inside saved version snapshots
+        if not payload.preserve_existing_splits:
+            ver_rows = conn.execute(
+                "SELECT id, snapshot_json FROM dataset_versions WHERE project_id = ?",
+                (project_id,),
+            ).fetchall()
+            for vr in ver_rows:
+                snap = json.loads(vr["snapshot_json"])
+                changed = False
+                for sf in snap.get("frames", []):
+                    fid = int(sf["id"])
+                    if fid in assignments and sf.get("split") != assignments[fid]:
+                        sf["split"] = assignments[fid]
+                        changed = True
+                if changed:
+                    conn.execute(
+                        "UPDATE dataset_versions SET snapshot_json = ? WHERE id = ?",
+                        (json.dumps(snap), vr["id"]),
+                    )
         counts = defaultdict(int)
         for sp in assignments.values():
             counts[sp] += 1
