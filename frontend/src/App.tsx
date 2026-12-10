@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Check, ChevronDown, Film, FolderKanban, HelpCircle, Lock, PenTool, User } from 'lucide-react';
+import { BarChart3, Check, ChevronDown, Film, FolderKanban, HelpCircle, Layers, Lock, PenTool, User } from 'lucide-react';
 import type { ClassItem, MediaSequence, Project, UserAccount, VideoItem } from './types';
 import { api, subscribeLoading } from './api/client';
 import { ProjectList } from './components/ProjectList';
@@ -7,8 +7,9 @@ import { MediaManager } from './components/MediaManager';
 import { AnnotationWorkspace } from './components/AnnotationWorkspace';
 import { AnalyticsSplitView } from './components/AnalyticsSplitView';
 import { HelpView } from './components/HelpView';
+import { DatasetRemixer } from './components/DatasetRemixer';
 
-type Tab = 'projects' | 'media' | 'annotate' | 'analytics' | 'help';
+type Tab = 'projects' | 'media' | 'annotate' | 'analytics' | 'remix' | 'help';
 const USERNAME_KEY = 'yolo_studio_username';
 
 export default function App() {
@@ -101,7 +102,7 @@ export default function App() {
 
   // Auto-redirect if current tab becomes locked when switching projects
   useEffect(() => {
-    if (tab === 'help') return;
+    if (tab === 'help' || tab === 'remix') return;
     if (!hasProject && tab !== 'projects') {
       setTab('projects');
     } else if (hasProject && (!hasFrames || !allVideosProcessed) && (tab === 'annotate' || tab === 'analytics')) {
@@ -282,6 +283,18 @@ export default function App() {
             <span>{username || 'Set User'}</span>
           </button>
           <button
+            onClick={() => setTab('remix')}
+            className={`px-3 py-1.5 rounded-full font-mono-label text-[11px] flex items-center gap-1.5 border transition-colors cursor-pointer ${
+              tab === 'remix'
+                ? 'bg-[#E8553D] border-[#E8553D] text-white'
+                : 'bg-[#E2E7E4] border-[#C4CCC7] text-[#13241F] hover:bg-[#D8DFDB]'
+            }`}
+            title="Standalone Dataset Remixer (alter existing YOLO datasets)"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            Dataset Remixer
+          </button>
+          <button
             onClick={() => setTab('help')}
             className={`px-3 py-1.5 rounded-full font-mono-label text-[11px] flex items-center gap-1.5 border transition-colors cursor-pointer ${
               tab === 'help'
@@ -354,6 +367,7 @@ export default function App() {
           />
         )}
 
+        {tab === 'remix' && <DatasetRemixer />}
         {tab === 'help' && <HelpView />}
       </main>
 

@@ -9,8 +9,13 @@ services:
       - "8784:8784"
     volumes:
       - ./data:/app/data
+      - ${HOME:-.}:/host_home
+      - /media:/host_media
     environment:
       - DATA_DIR=/app/data
+      - HOST_HOME=/host_home
+      - HOST_HOME_REAL=${HOME:-.}
+      - HOST_MEDIA=/host_media
     restart: unless-stopped
 
   frontend:

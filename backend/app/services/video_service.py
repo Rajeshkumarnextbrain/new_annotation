@@ -8,8 +8,12 @@ import numpy as np
 
 from ..database import DATA_DIR
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
-VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".gif", ".jfif", ".avif"}
+VIDEO_EXTS = {
+    ".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v",
+    ".ts", ".mts", ".m2ts", ".flv", ".wmv", ".mpg", ".mpeg",
+    ".3gp", ".ogv", ".vob", ".asf", ".dav", ".h264", ".h265", ".264", ".265",
+}
 BROWSER_CODECS = {"h264", "vp8", "vp9", "av1"}
 BROWSER_PIX_FMTS = {"yuv420p", "yuvj420p", ""}
 BROWSER_CONTAINERS = {".mp4", ".m4v", ".webm"}
@@ -20,19 +24,29 @@ _codec_cache: Dict[str, bool] = {}
 
 
 def probe_video(file_path: str) -> Dict[str, Any]:
-    """Extract duration, fps, total_frames, width, height via OpenCV (with ffprobe fallback)."""
-    cap = cv2.VideoCapture(file_path)
-    if not cap.isOpened():
-        raise ValueError(f"Unable to open video: {file_path}")
-    fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-    cap.release()
+    """Extract duration, fps, total_frames, width, height via OpenCV + ffprobe fallback."""
+    fps = 0.0
+    total_frames = 0
+    width = 0
+    height = 0
+    cv_opened = False
+
+    try:
+        cap = cv2.VideoCapture(file_path)
+        if cap.isOpened():
+            cv_opened = True
+            fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        cap.release()
+    except Exception:
+        pass
 
     duration = (total_frames / fps) if fps > 0 and total_frames > 0 else 0.0
+    ffprobe_ok = False
 
-    # Try ffprobe for more accurate duration if needed
+    # Always try ffprobe for CCTV/non-standard streams or more accurate duration
     try:
         cmd = [
             "ffprobe",
@@ -44,7 +58,7 @@ def probe_video(file_path: str) -> Dict[str, Any]:
             "-show_streams",
             file_path,
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         if res.returncode == 0:
             info = json.loads(res.stdout)
             fmt_dur = float(info.get("format", {}).get("duration") or 0)
@@ -52,23 +66,32 @@ def probe_video(file_path: str) -> Dict[str, Any]:
                 duration = fmt_dur
             for s in info.get("streams", []):
                 if s.get("codec_type") == "video":
+                    ffprobe_ok = True
                     width = int(s.get("width") or width)
                     height = int(s.get("height") or height)
+                    nb = int(s.get("nb_frames") or 0)
+                    if nb > 0 and total_frames <= 0:
+                        total_frames = nb
                     r_fps = s.get("r_frame_rate", "0/1")
                     if "/" in r_fps:
                         num, den = r_fps.split("/")
                         if float(den) > 0:
                             parsed_fps = float(num) / float(den)
-                            if parsed_fps > 0:
+                            if parsed_fps > 0 and (fps <= 0 or parsed_fps < 240):
                                 fps = parsed_fps
                     break
     except Exception:
         pass
 
+    if not cv_opened and not ffprobe_ok:
+        raise ValueError(f"Unable to open or decode video: {file_path}")
+
     if fps <= 0:
-        fps = 30.0
+        fps = 25.0
     if total_frames <= 0 and duration > 0:
         total_frames = int(duration * fps)
+    if duration <= 0 and total_frames > 0 and fps > 0:
+        duration = total_frames / fps
 
     return {
         "duration": round(duration, 3),

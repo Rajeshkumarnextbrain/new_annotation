@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from .database import db_session, init_db
 from .models import UserLogin
-from .routers import annotations, dataset, media, projects
+from .routers import annotations, dataset, media, projects, remix
 from .services.video_service import ensure_browser_preview, prefetch_videos
 
 app = FastAPI(title="YOLO Data Annotation Tool", version="1.0.0")
@@ -28,6 +28,7 @@ app.include_router(projects.router)
 app.include_router(media.router)
 app.include_router(annotations.router)
 app.include_router(dataset.router)
+app.include_router(remix.router)
 
 
 @app.get("/api/health")

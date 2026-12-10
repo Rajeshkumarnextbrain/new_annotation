@@ -190,3 +190,56 @@ export interface VersionsListResponse {
   unsaved_class_split_distribution?: VersionClassSplitStat[];
   unsaved_sample_frame?: SampleFrameInfo | null;
 }
+
+// Standalone Dataset Remixer Types
+export interface RemixBox {
+  class_id: number;
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+}
+
+export interface RemixClassItem {
+  id: number;
+  name: string;
+  color: string;
+  box_count: number;
+  image_count: number;
+}
+
+export interface RemixImageItem {
+  id: string;
+  filename: string;
+  stored_name: string;
+  split: 'train' | 'val' | 'test' | 'unassigned';
+  width: number;
+  height: number;
+  boxes: RemixBox[];
+}
+
+export interface RemixSessionSummary {
+  session_id: string;
+  name: string;
+  source_type: string;
+  source_path: string;
+  created_at: string;
+  image_count: number;
+  box_count: number;
+  empty_image_count: number;
+  class_count: number;
+  splits: Record<string, number>;
+}
+
+export interface RemixSessionDetail extends RemixSessionSummary {
+  classes: RemixClassItem[];
+  images: RemixImageItem[];
+}
+
+export interface RemixClassMappingInput {
+  source_id: number;
+  action: 'keep' | 'remap' | 'delete';
+  target_id?: number;
+  target_name?: string;
+  color?: string;
+}

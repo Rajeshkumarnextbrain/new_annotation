@@ -23,6 +23,7 @@ import {
   Square,
   Trash2,
   Undo2,
+  Upload,
   Wand2,
   ZoomIn,
   ZoomOut,
@@ -691,6 +692,86 @@ export const AnnotationWorkspace: React.FC<Props> = ({
     const maxLocal = annotations.reduce((m, a) => Math.max(m, a.track_id || 0), 0);
     return Math.max(maxFromTracks, maxLocal) + 1;
   }, [tracks, annotations]);
+
+  const [importingClasses, setImportingClasses] = useState(false);
+  const classFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const parseClassesText = (text: string, filename: string): string[] => {
+    const isYaml = /\.ya?ml$/i.test(filename) || /^\s*names\s*:/m.test(text);
+    if (isYaml) {
+      // 1. Inline bracket list: names: ['a', 'b', ...] (single or multi-line)
+      const bracketMatch = text.match(/names\s*:\s*\[([\s\S]*?)\]/);
+      if (bracketMatch) {
+        return bracketMatch[1]
+          .split(',')
+          .map((s) => s.trim().replace(/^['"]|['"]$/g, '').trim())
+          .filter(Boolean);
+      }
+      // 2. Indented YAML dict or dash list under names:
+      const lines = text.split(/\r?\n/);
+      const out: string[] = [];
+      let inNames = false;
+      for (const raw of lines) {
+        if (/^\s*names\s*:/.test(raw)) {
+          inNames = true;
+          continue;
+        }
+        if (inNames) {
+          if (raw.trim() === '' || /^\s*#/.test(raw)) continue;
+          if (!/^\s+/.test(raw)) break; // next top-level key
+          const dashMatch = raw.match(/^\s*-\s*(.+)$/);
+          if (dashMatch) {
+            out.push(dashMatch[1].trim().replace(/^['"]|['"]$/g, ''));
+            continue;
+          }
+          const dictMatch = raw.match(/^\s*\d+\s*:\s*(.+)$/);
+          if (dictMatch) {
+            out.push(dictMatch[1].trim().replace(/^['"]|['"]$/g, ''));
+          }
+        }
+      }
+      if (out.length > 0) return out;
+    }
+
+    // Fallback: classes.txt (one per line, optionally "0: name")
+    return text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'))
+      .map((l) => {
+        const m = l.match(/^\d+\s*[:\s]\s*(.+)$/);
+        return (m ? m[1] : l).replace(/^['"]|['"]$/g, '').trim();
+      })
+      .filter(Boolean);
+  };
+
+  const handleImportClassesFile = async (file: File) => {
+    setClassError('');
+    setImportingClasses(true);
+    try {
+      const text = await file.text();
+      const parsed = parseClassesText(text, file.name);
+      if (parsed.length === 0) {
+        setClassError(`No classes found in ${file.name}`);
+        return;
+      }
+      const existingLower = new Set(classes.map((c) => c.name.toLowerCase()));
+      let lastCreatedId: number | null = null;
+      for (const cname of parsed) {
+        if (existingLower.has(cname.toLowerCase())) continue;
+        const created = await api.createClass(projectId, cname);
+        existingLower.add(cname.toLowerCase());
+        lastCreatedId = created.id;
+      }
+      onRefreshClasses();
+      if (lastCreatedId !== null) setActiveClassId(lastCreatedId);
+    } catch (err: any) {
+      setClassError(err.message || 'Failed to import classes file');
+    } finally {
+      setImportingClasses(false);
+      if (classFileInputRef.current) classFileInputRef.current.value = '';
+    }
+  };
 
   const handleAddClass = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1660,6 +1741,31 @@ export const AnnotationWorkspace: React.FC<Props> = ({
                   <Plus className="w-3.5 h-3.5" /> Add
                 </button>
               </form>
+
+              <div className="flex items-center justify-between gap-2 bg-[#E2E7E4]/70 border border-[#C4CCC7] px-3 py-2">
+                <span className="font-mono-label text-[11px] text-[#76817B]">
+                  Or import from <code className="bg-white px-1">data.yaml</code> / <code className="bg-white px-1">classes.txt</code>
+                </span>
+                <input
+                  ref={classFileInputRef}
+                  type="file"
+                  accept=".yaml,.yml,.txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleImportClassesFile(f);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={importingClasses}
+                  onClick={() => classFileInputRef.current?.click()}
+                  className="px-3 py-1 bg-[#0B7A6F] hover:bg-[#096158] disabled:opacity-50 text-white font-mono-label text-[11px] flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Upload className="w-3 h-3" />
+                  {importingClasses ? 'Importing...' : 'Import File'}
+                </button>
+              </div>
               {classError && (
                 <p className="font-mono-label text-xs text-[#C83E28]">{classError}</p>
               )}

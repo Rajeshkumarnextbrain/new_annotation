@@ -9,6 +9,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from ..database import DATA_DIR, db_session
 from ..models import ExtractClipsRequest, FolderImportRequest, VideoLinkRequest
 from ..services.video_service import IMAGE_EXTS, VIDEO_EXTS, delete_preview, extract_clip_frames, probe_video
+from ..services.remix_service import resolve_host_path
 from ..services.yolo_service import compute_project_version_index
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["media"])
@@ -108,7 +109,7 @@ async def upload_images(
 
 @router.post("/import/folder")
 def import_local_folder(project_id: int, payload: FolderImportRequest):
-    folder = Path(payload.folder_path).expanduser()
+    folder = resolve_host_path(payload.folder_path)
     if not folder.exists() or not folder.is_dir():
         raise HTTPException(400, f"Folder not found: {payload.folder_path}")
 
@@ -164,7 +165,11 @@ async def upload_videos(project_id: int, files: List[UploadFile] = File(...)):
         dest = vid_dir / f"{uuid.uuid4().hex[:8]}_{Path(uf.filename or 'video.mp4').name}"
         with open(dest, "wb") as out:
             shutil.copyfileobj(uf.file, out)
-        meta = probe_video(str(dest))
+        try:
+            meta = probe_video(str(dest))
+        except ValueError as e:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(400, str(e))
         with db_session() as conn:
             cur = conn.execute(
                 """
@@ -192,10 +197,13 @@ async def upload_videos(project_id: int, files: List[UploadFile] = File(...)):
 
 @router.post("/videos/link")
 def link_local_video(project_id: int, payload: VideoLinkRequest):
-    p = Path(payload.file_path).expanduser()
+    p = resolve_host_path(payload.file_path)
     if not p.exists() or not p.is_file():
         raise HTTPException(400, f"Video file not found: {payload.file_path}")
-    meta = probe_video(str(p))
+    try:
+        meta = probe_video(str(p))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     with db_session() as conn:
         cur = conn.execute(
             """

@@ -7,6 +7,10 @@ import type {
   FrameItem,
   MediaSequence,
   Project,
+  RemixBox,
+  RemixClassMappingInput,
+  RemixSessionDetail,
+  RemixSessionSummary,
   TrackSummary,
   UserAccount,
   VersionsListResponse,
@@ -307,5 +311,140 @@ export const api = {
   getVideoStatus: (videoId: number) =>
     request<{ status: 'ready' | 'transcoding' | 'error'; error?: string }>(
       `/media/video/${videoId}/status`
+    ),
+
+  // Standalone Dataset Remixer
+  browseRemixFolders: (path?: string) => {
+    const q = path ? `?path=${encodeURIComponent(path)}` : '';
+    return request<{
+      current_path: string;
+      parent_path: string | null;
+      is_yolo_dataset: boolean;
+      folders: { name: string; path: string; is_yolo_dataset: boolean }[];
+    }>(`/remix/browse${q}`);
+  },
+  createRemixFolder: (parent_path: string, folder_name: string) =>
+    request<{ ok: boolean; path: string; name: string }>('/remix/mkdir', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parent_path, folder_name }),
+    }),
+  listRemixSessions: () => request<RemixSessionSummary[]>('/remix/sessions'),
+  getRemixSession: (sessionId: string) =>
+    request<RemixSessionDetail>(`/remix/${sessionId}`),
+  deleteRemixSession: (sessionId: string) =>
+    request<{ ok: boolean }>(`/remix/sessions/${sessionId}`, { method: 'DELETE' }),
+  loadRemixFolder: (folder_path: string, name?: string) =>
+    request<RemixSessionDetail>('/remix/load-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder_path, name }),
+    }),
+  loadRemixZip: (file: File, name?: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (name) fd.append('name', name);
+    return request<RemixSessionDetail>('/remix/load-zip', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  loadRemixFiles: (files: FileList | File[], name?: string) => {
+    const fd = new FormData();
+    const arr = Array.from(files);
+    for (const f of arr) {
+      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+      fd.append('files', f);
+      fd.append('relative_paths', rel);
+    }
+    if (name) fd.append('name', name);
+    return request<RemixSessionDetail>('/remix/load-files', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  remixImageUrl: (sessionId: string, imageId: string) =>
+    `${BASE}/remix/${sessionId}/image/${imageId}`,
+  addRemixClass: (sessionId: string, payload: { name: string; id?: number; color?: string }) =>
+    request<{ class: { id: number; name: string; color: string }; detail: RemixSessionDetail }>(
+      `/remix/${sessionId}/classes/add`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+  transformRemixClasses: (
+    sessionId: string,
+    payload: {
+      mappings: RemixClassMappingInput[];
+      new_classes?: { id?: number; name: string; color?: string }[];
+      compact_ids?: boolean;
+      prune_empty_images?: boolean;
+    }
+  ) =>
+    request<{ ok: boolean; deleted_images: number; detail: RemixSessionDetail }>(
+      `/remix/${sessionId}/classes/transform`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteRemixImages: (
+    sessionId: string,
+    payload: { image_ids?: string[]; delete_empty?: boolean }
+  ) =>
+    request<{ ok: boolean; removed_count: number; detail: RemixSessionDetail }>(
+      `/remix/${sessionId}/images/delete`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+  updateRemixImageBoxes: (sessionId: string, imageId: string, boxes: RemixBox[]) =>
+    request<{ ok: boolean; detail: RemixSessionDetail }>(
+      `/remix/${sessionId}/images/${imageId}/boxes`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ boxes }),
+      }
+    ),
+  exportRemixZipUrl: (
+    sessionId: string,
+    renameMode = 'none',
+    renameValue = '',
+    addDatetimePrefix = false
+  ) => {
+    const params = new URLSearchParams({
+      rename_mode: renameMode,
+      rename_value: renameValue,
+      add_datetime_prefix: String(addDatetimePrefix),
+    });
+    return `${BASE}/remix/${sessionId}/export/zip?${params.toString()}`;
+  },
+  exportRemixFolder: (
+    sessionId: string,
+    output_dir: string,
+    overwrite = false,
+    rename_mode = 'none',
+    rename_value = '',
+    add_datetime_prefix = false
+  ) =>
+    request<{ ok: boolean; output_path: string; written_images: number }>(
+      `/remix/${sessionId}/export/folder`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          output_dir,
+          overwrite,
+          rename_mode,
+          rename_value,
+          add_datetime_prefix,
+        }),
+      }
     ),
 };
